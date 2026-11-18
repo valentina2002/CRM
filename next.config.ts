@@ -16,7 +16,11 @@ const nextConfig: NextConfig = {
     },
   },
   async redirects() {
-    return [{ source: "/", destination: "/tablero", permanent: false }];
+    return [
+      { source: "/", destination: "/tablero", permanent: false },
+      // The old Pipeline screen is now Oportunidades (custom pipelines, list view, filters).
+      { source: "/pipeline", destination: "/oportunidades", permanent: false },
+    ];
   },
 };
 

@@ -9,15 +9,17 @@ import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { describeAction, type AutomationAction, type RunDetail } from "@/lib/automation-engine";
-import { ACTION_LABEL, CONTACT_SOURCE_LABEL, STAGE_LABEL, TRIGGER_LABEL } from "@/lib/constants";
+import { ACTION_LABEL, CONTACT_SOURCE_LABEL, TRIGGER_LABEL } from "@/lib/constants";
+import { DEAL_STATUS_LABEL } from "@/lib/deals";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AutomationBuilder, type EditableAutomation } from "./automation-builder";
+import { useStageCatalog } from "./stage-catalog";
 
 export type AutomationView = EditableAutomation & { active: boolean; runCount: number; waiting: number; lastRun: { createdAt: Date; ok: boolean } | null };
 
-function actionText(a: AutomationAction) {
-  const value = describeAction(a);
+function actionText(a: AutomationAction, names: Record<string, string>) {
+  const value = describeAction(a, names);
   return value.length > 60 ? `${value.slice(0, 60)}…` : value;
 }
 
@@ -25,9 +27,12 @@ const isFlowStep = (a: AutomationAction) => a.type === "wait" || a.type === "wai
 
 export function AutomationCard({ automation }: { automation: AutomationView }) {
   const [active, setActive] = useOptimistic(automation.active);
+  const { names } = useStageCatalog();
   const conditionLabel =
     automation.condition && automation.trigger === "DEAL_STAGE_CHANGED"
-      ? STAGE_LABEL[automation.condition as keyof typeof STAGE_LABEL]
+      ? (names[automation.condition] ?? "una etapa eliminada")
+      : automation.condition && automation.trigger === "DEAL_STATUS_CHANGED"
+        ? (DEAL_STATUS_LABEL[automation.condition as keyof typeof DEAL_STATUS_LABEL] ?? automation.condition)
       : automation.condition && automation.trigger === "CONTACT_CREATED"
         ? (CONTACT_SOURCE_LABEL[automation.condition] ?? automation.condition)
         : automation.condition;
@@ -70,7 +75,7 @@ export function AutomationCard({ automation }: { automation: AutomationView }) {
                   isFlowStep(a) ? "border-dashed border-[#c9d3e0] bg-info-soft text-info" : "bg-[#fafbfc]",
                 )}
               >
-                <strong>{ACTION_LABEL[a.type]}</strong>: {actionText(a)}
+                <strong>{ACTION_LABEL[a.type]}</strong>: {actionText(a, names)}
               </span>
             </span>
           ))}

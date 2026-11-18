@@ -26,7 +26,7 @@ type NavItem = { href: string; label: string; icon: keyof typeof ICONS } | { sec
 const NAV: NavItem[] = [
   { href: "/tablero", label: "Tablero", icon: "tablero" },
   { href: "/contactos", label: "Contactos", icon: "contactos" },
-  { href: "/pipeline", label: "Pipeline", icon: "pipeline" },
+  { href: "/oportunidades", label: "Oportunidades", icon: "pipeline" },
   { href: "/conversaciones", label: "Conversaciones", icon: "conversaciones" },
   { href: "/cuentas-de-cobro", label: "Cuentas de cobro", icon: "cobros" },
   { href: "/automatizaciones", label: "Automatizaciones", icon: "automatizaciones" },

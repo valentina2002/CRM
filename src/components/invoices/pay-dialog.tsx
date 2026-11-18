@@ -23,8 +23,8 @@ export function PayDialog({ trigger, invoiceId, number, total }: { trigger: Reac
         <DialogHeader>
           <DialogTitle>Registrar pago de {number}</DialogTitle>
           <DialogDescription>
-            Total: <strong className="text-foreground">{formatCOP(total)}</strong>. Si la automatización “Pago recibido” está activa, el cliente pasa a
-            “Cliente activo” y recibe el agradecimiento.
+            Total: <strong className="text-foreground">{formatCOP(total)}</strong>. Si la automatización “Pago recibido” está activa, su oportunidad pasa a
+            la etapa que elegiste (por defecto “Cliente activo”) y recibe el agradecimiento.
           </DialogDescription>
         </DialogHeader>
         <form

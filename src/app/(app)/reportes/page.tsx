@@ -147,7 +147,7 @@ async function Report({ searchParams }: { searchParams: PageProps<"/reportes">["
         </Card>
       </div>
       <p className="text-[12.5px] text-muted-foreground">
-        Tasa de cierre: oportunidades que pasaron a Cliente activo entre las que se ganaron o perdieron en el periodo. Tiempo de respuesta: mediana entre el primer mensaje sin
+        Tasa de cierre: oportunidades ganadas entre las que se ganaron, perdieron o abandonaron en el periodo. Tiempo de respuesta: mediana entre el primer mensaje sin
         responder del cliente y tu respuesta (desde el CRM o el celular; no cuentan las automáticas).
       </p>
     </div>

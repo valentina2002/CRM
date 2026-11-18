@@ -1,5 +1,4 @@
-import type { InvoiceStatus, Stage } from "@/generated/prisma/enums";
-import { OPEN_STAGES, STAGES } from "@/lib/constants";
+import type { DealStatus, InvoiceStatus } from "@/generated/prisma/enums";
 
 export type InvoiceLike = {
   status: InvoiceStatus;
@@ -24,25 +23,34 @@ export function dayMonth(day: Date): string {
 
 export type DashboardInput = {
   contactCount: number;
-  deals: { stage: Stage; value: number }[];
+  /** All deals; the stage bars use those of the default pipeline. */
+  deals: { stageId: string; status: DealStatus; value: number; contactId: string }[];
+  /** Stages of the default pipeline, in order. */
+  stages: { id: string; name: string }[];
   invoices: InvoiceLike[];
   unread: number;
   now?: Date;
 };
 
-export function computeDashboard({ contactCount, deals, invoices, unread, now = new Date() }: DashboardInput) {
-  const open = deals.filter((d) => OPEN_STAGES.includes(d.stage));
+export function computeDashboard({ contactCount, deals, stages, invoices, unread, now = new Date() }: DashboardInput) {
+  const open = deals.filter((d) => d.status === "OPEN");
   const month = bogotaMonth(now);
   const paidThisMonth = invoices.filter((i) => i.status === "PAID" && i.paidAt && dayMonth(i.paidAt) === month);
   const receivable = invoices.filter((i) => i.status === "SENT" || i.status === "OVERDUE");
-  const byStage = STAGES.map((s) => {
-    const inStage = deals.filter((d) => d.stage === s.value);
-    return { stage: s.value, label: s.label, count: inStage.length, value: inStage.reduce((a, d) => a + d.value, 0) };
-  });
+  const sum = (list: typeof deals) => list.reduce((a, d) => a + d.value, 0);
+  const active = deals.filter((d) => d.status === "OPEN" || d.status === "WON");
+  const closedLost = deals.filter((d) => (d.status === "LOST" || d.status === "ABANDONED") && stages.some((s) => s.id === d.stageId));
+  const byStage = [
+    ...stages.map((s) => {
+      const inStage = active.filter((d) => d.stageId === s.id);
+      return { key: s.id, label: s.name, count: inStage.length, value: sum(inStage), muted: false };
+    }),
+    { key: "lost", label: "Perdidas / abandonadas", count: closedLost.length, value: sum(closedLost), muted: true },
+  ];
 
   return {
     contacts: contactCount,
-    activeClients: deals.filter((d) => d.stage === "ACTIVE_CLIENT").length,
+    activeClients: new Set(deals.filter((d) => d.status === "WON").map((d) => d.contactId)).size,
     pipelineOpen: open.reduce((a, d) => a + d.value, 0),
     pipelineOpenCount: open.length,
     collectedThisMonth: paidThisMonth.reduce((a, i) => a + invoiceTotal(i), 0),

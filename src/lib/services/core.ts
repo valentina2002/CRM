@@ -20,6 +20,7 @@ export type EventType =
   | "message.received"
   | "message.sent"
   | "deal.stage_changed"
+  | "deal.status_changed"
   | "invoice.sent"
   | "invoice.paid"
   | "invoice.overdue";

@@ -11,7 +11,6 @@ import {
   parseInvoicePay,
   parseInvoiceQuery,
   parseMessageCreate,
-  parseStage,
   validationError,
 } from "./schemas";
 import { serializeContact, serializeInvoice } from "./serialize";
@@ -64,17 +63,6 @@ describe("rate limit", () => {
   });
 });
 
-describe("stages", () => {
-  it("accepts the enum value or the Spanish label, ignoring case and accents", () => {
-    expect(parseStage("NEGOTIATION")).toBe("NEGOTIATION");
-    expect(parseStage("Negociación")).toBe("NEGOTIATION");
-    expect(parseStage("cliente activo")).toBe("ACTIVE_CLIENT");
-    expect(parseStage("Propuesta Enviada")).toBe("PROPOSAL_SENT");
-    expect(parseStage("ganado")).toBeNull();
-    expect(parseStage(3)).toBeNull();
-  });
-});
-
 describe("contact schemas", () => {
   it("creates with the same rules as the form (E.164, tags, COP)", () => {
     const r = parseContactCreate({ name: "Mariana", phone: "300 555 0199", tags: ["lead", "Lead", "web"], monthlyValue: "1.200.000", email: null });
@@ -109,14 +97,22 @@ describe("contact schemas", () => {
 });
 
 describe("deal schemas", () => {
-  it("defaults to Prospecto and accepts labels", () => {
-    expect(parseDealCreate({ contactId: "c1", title: "SEO" }).data).toEqual({ contactId: "c1", title: "SEO", value: 0, stage: "PROSPECT" });
-    expect(parseDealPatch({ stage: "Perdido" }).data).toEqual({ stage: "LOST" });
+  it("stage is optional (first stage) and resolved later by id or name", () => {
+    expect(parseDealCreate({ contactId: "c1", title: "SEO" }).data).toMatchObject({ contactId: "c1", title: "SEO", value: 0 });
+    expect(parseDealCreate({ contactId: "c1", title: "SEO", stage: "Negociación", status: "OPEN", expectedCloseDate: "2026-12-01", tags: ["a"] }).data).toMatchObject({
+      stage: "Negociación",
+      status: "OPEN",
+      expectedCloseDate: "2026-12-01",
+    });
+    expect(parseDealPatch({ status: "LOST", lostReason: "Presupuesto" }).data).toEqual({ status: "LOST", lostReason: "Presupuesto" });
   });
-  it("rejects unknown stages and empty patches", () => {
-    expect(parseDealPatch({ stage: "Ganado" }).success).toBe(false);
+  it("rejects bad statuses, dates, empty patches and a pipeline change without stage", () => {
+    expect(parseDealPatch({ status: "Ganado" }).success).toBe(false);
+    expect(parseDealPatch({ expectedCloseDate: "2026-02-30" }).success).toBe(false);
     expect(parseDealPatch({}).success).toBe(false);
     expect(parseDealPatch({ value: -1 }).success).toBe(false);
+    expect(parseDealPatch({ pipelineId: "p2" }).success).toBe(false);
+    expect(parseDealPatch({ pipelineId: "p2", stage: "Nuevo" }).success).toBe(true);
   });
 });
 

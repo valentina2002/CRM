@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { Stage } from "@/generated/prisma/enums";
-import { STAGE_LABEL } from "@/lib/constants";
+import type { DealStatus } from "@/generated/prisma/enums";
+import { DEAL_STATUS_LABEL } from "@/lib/deals";
 import { cn } from "@/lib/utils";
 
 /** Small gray pill, like `.chip` in the prototype. */
@@ -12,16 +12,21 @@ export function Chip({ children, className }: { children: ReactNode; className?:
   );
 }
 
-const STAGE_TONE: Record<Stage, string> = {
-  PROSPECT: "bg-secondary text-[#3d4a5e]",
-  PROPOSAL_SENT: "bg-info-soft text-info",
-  NEGOTIATION: "bg-warning-soft text-warning",
-  ACTIVE_CLIENT: "bg-success-soft text-primary",
+const STATUS_TONE: Record<DealStatus, string> = {
+  OPEN: "bg-info-soft text-info",
+  WON: "bg-success-soft text-primary",
   LOST: "bg-danger-soft text-destructive",
+  ABANDONED: "bg-secondary text-muted-foreground",
 };
 
-export function StageChip({ stage }: { stage: Stage }) {
-  return <Chip className={STAGE_TONE[stage]}>{STAGE_LABEL[stage]}</Chip>;
+/** Status pill: Abierta · Ganada · Perdida · Abandonada. */
+export function StatusChip({ status, className }: { status: DealStatus; className?: string }) {
+  return <Chip className={cn(STATUS_TONE[status], className)}>{DEAL_STATUS_LABEL[status]}</Chip>;
+}
+
+/** Stage name colored by the deal status (open deals show the stage; closed ones say so). */
+export function DealChip({ stage, status }: { stage: string; status: DealStatus }) {
+  return <Chip className={STATUS_TONE[status]}>{status === "OPEN" ? stage : `${stage} · ${DEAL_STATUS_LABEL[status]}`}</Chip>;
 }
 
 export function Avatar({ initials, className }: { initials: string; className?: string }) {

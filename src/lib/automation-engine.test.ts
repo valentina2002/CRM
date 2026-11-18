@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Stage } from "@/generated/prisma/enums";
+import type { DealStatus } from "@/generated/prisma/enums";
 import { formatCOP } from "@/lib/format";
 import {
   automationInputSchema,
@@ -23,9 +23,10 @@ function makeWorld() {
     ["c1", { id: "c1", name: "Carlos Restrepo", company: "Clínica Dental Sonrisa", phone: "+573005550102", tags: ["lead"] }],
     ["c2", { id: "c2", name: "Paula Henao", company: null, phone: null, tags: [] }],
   ]);
-  const deals = [
-    { id: "d1", contactId: "c1", stage: "PROSPECT" as Stage },
-    { id: "d2", contactId: "c1", stage: "LOST" as Stage },
+  // Stage ids of the default "Ventas" pipeline; st_active marks deals as won.
+  const deals: { id: string; contactId: string; stage: string; status: DealStatus }[] = [
+    { id: "d1", contactId: "c1", stage: "st_prospect", status: "OPEN" },
+    { id: "d2", contactId: "c1", stage: "st_prospect", status: "LOST" },
   ];
   const messages: { contactId: string; text: string }[] = [];
   const tasks: { contactId: string; text: string }[] = [];
@@ -34,7 +35,7 @@ function makeWorld() {
   let seq = 0;
 
   /** What the UI/API does: changes data AND emits an event. */
-  const userMovesDeal = (dealId: string, to: Stage) => {
+  const userMovesDeal = (dealId: string, to: string) => {
     const d = deals.find((x) => x.id === dealId)!;
     const from = d.stage;
     d.stage = to;
@@ -57,10 +58,16 @@ function makeWorld() {
       return true;
     },
     async moveStage(c, stage) {
-      const mine = deals.filter((d) => d.contactId === c.id && d.stage !== "LOST");
-      mine.forEach((d) => (d.stage = stage));
+      const mine = deals.filter((d) => d.contactId === c.id && d.status !== "LOST" && d.status !== "ABANDONED" && d.stage !== stage);
+      mine.forEach((d) => ((d.stage = stage), stage === "st_active" && (d.status = "WON")));
       return mine.length;
     },
+    async setStatus(c, status) {
+      const mine = deals.filter((d) => d.contactId === c.id && d.status === "OPEN");
+      mine.forEach((d) => (d.status = status));
+      return mine.length;
+    },
+    stageNames: { st_prospect: "Prospecto", st_proposal: "Propuesta enviada", st_negotiation: "Negociación", st_active: "Cliente activo" },
     async createTask(c, text) {
       tasks.push({ contactId: c.id, text });
     },
@@ -106,11 +113,20 @@ describe("matches (triggers and conditions)", () => {
     expect(matches(auto({ trigger: "MESSAGE_RECEIVED", actions: [] }), msg("cualquier cosa"))).toBe(true);
   });
 
-  it("stage change with exact stage", () => {
-    const a = auto({ trigger: "DEAL_STAGE_CHANGED", condition: "PROPOSAL_SENT", actions: [] });
-    const ev = (to: Stage): EngineEvent => ({ id: "e", type: "deal.stage_changed", payload: { contactId: "c1", dealId: "d1", from: "PROSPECT", to } });
-    expect(matches(a, ev("PROPOSAL_SENT"))).toBe(true);
-    expect(matches(a, ev("NEGOTIATION"))).toBe(false);
+  it("stage change with exact stage id", () => {
+    const a = auto({ trigger: "DEAL_STAGE_CHANGED", condition: "st_proposal", actions: [] });
+    const ev = (to: string): EngineEvent => ({ id: "e", type: "deal.stage_changed", payload: { contactId: "c1", dealId: "d1", from: "st_prospect", to } });
+    expect(matches(a, ev("st_proposal"))).toBe(true);
+    expect(matches(a, ev("st_negotiation"))).toBe(false);
+  });
+
+  it("status change with exact status", () => {
+    const a = auto({ trigger: "DEAL_STATUS_CHANGED", condition: "WON", actions: [] });
+    const ev = (to: DealStatus): EngineEvent => ({ id: "e", type: "deal.status_changed", payload: { contactId: "c1", dealId: "d1", from: "OPEN", to } });
+    expect(matches(a, ev("WON"))).toBe(true);
+    expect(matches(a, ev("LOST"))).toBe(false);
+    expect(matches(auto({ trigger: "DEAL_STATUS_CHANGED", actions: [] }), ev("LOST"))).toBe(true);
+    expect(matches(auto({ trigger: "DEAL_STAGE_CHANGED", actions: [] }), ev("LOST"))).toBe(false);
   });
 
   it("invoice paid / overdue", () => {
@@ -176,14 +192,29 @@ describe("actions", () => {
     expect(w.contacts.get("c1")!.tags).toEqual(["lead", "Interesado"]);
   });
 
-  it("move_stage moves the contact's open deals (not lost ones)", async () => {
+  it("move_stage moves the contact's open deals (not lost ones) and names the stage", async () => {
     const w = makeWorld();
     await runAutomationsForEvent(
       { id: "e1", type: "invoice.paid", payload: { contactId: "c1", invoiceId: "i1", number: "CC-1", total: 1 } },
-      [auto({ trigger: "INVOICE_PAID", actions: [{ type: "move_stage", value: "ACTIVE_CLIENT" }] })],
+      [auto({ trigger: "INVOICE_PAID", actions: [{ type: "move_stage", value: "st_active" }] })],
       w.ports,
     );
-    expect(w.deals.map((d) => d.stage)).toEqual(["ACTIVE_CLIENT", "LOST"]);
+    expect(w.deals.map((d) => [d.stage, d.status])).toEqual([
+      ["st_active", "WON"],
+      ["st_prospect", "LOST"],
+    ]);
+    expect(w.runs[0].detail.actions[0].message).toBe("1 oportunidad(es) movida(s) a Cliente activo");
+  });
+
+  it("set_status changes only open deals", async () => {
+    const w = makeWorld();
+    await runAutomationsForEvent(
+      { id: "e1", type: "contact.created", payload: { contactId: "c1" } },
+      [auto({ trigger: "CONTACT_CREATED", actions: [{ type: "set_status", value: "ABANDONED" }] })],
+      w.ports,
+    );
+    expect(w.deals.map((d) => d.status)).toEqual(["ABANDONED", "LOST"]);
+    expect(w.runs[0].detail.actions[0].message).toBe("1 oportunidad(es) marcada(s) como Abandonada");
   });
 
   it("create_task fills variables", async () => {
@@ -217,23 +248,23 @@ describe("no loops", () => {
     const w = makeWorld();
     const automations = [
       // On any stage change → move to NEGOTIATION. If actions emitted events this would loop forever.
-      auto({ id: "loop", trigger: "DEAL_STAGE_CHANGED", actions: [{ type: "move_stage", value: "NEGOTIATION" }, { type: "create_task", value: "t" }] }),
+      auto({ id: "loop", trigger: "DEAL_STAGE_CHANGED", actions: [{ type: "move_stage", value: "st_negotiation" }, { type: "create_task", value: "t" }] }),
     ];
-    w.userMovesDeal("d1", "PROPOSAL_SENT");
+    w.userMovesDeal("d1", "st_proposal");
     await w.processAll(automations);
     expect(w.runs).toHaveLength(1);
     expect(w.tasks).toHaveLength(1);
-    expect(w.deals[0].stage).toBe("NEGOTIATION");
+    expect(w.deals[0].stage).toBe("st_negotiation");
     expect(w.queue).toHaveLength(0);
   });
 
   it("two automations that would ping-pong run once each per user action", async () => {
     const w = makeWorld();
     const automations = [
-      auto({ id: "a", trigger: "DEAL_STAGE_CHANGED", condition: "PROPOSAL_SENT", actions: [{ type: "move_stage", value: "NEGOTIATION" }] }),
-      auto({ id: "b", trigger: "DEAL_STAGE_CHANGED", condition: "NEGOTIATION", actions: [{ type: "move_stage", value: "PROPOSAL_SENT" }] }),
+      auto({ id: "a", trigger: "DEAL_STAGE_CHANGED", condition: "st_proposal", actions: [{ type: "move_stage", value: "st_negotiation" }] }),
+      auto({ id: "b", trigger: "DEAL_STAGE_CHANGED", condition: "st_negotiation", actions: [{ type: "move_stage", value: "st_proposal" }] }),
     ];
-    w.userMovesDeal("d1", "PROPOSAL_SENT");
+    w.userMovesDeal("d1", "st_proposal");
     await w.processAll(automations);
     expect(w.runs.map((r) => r.automationId)).toEqual(["a"]);
   });
@@ -254,11 +285,15 @@ describe("automation input", () => {
     });
     expect(r.actions).toHaveLength(2);
   });
-  it("rejects bad stage conditions, empty actions and conditions on triggers without them", () => {
-    expect(automationInputSchema.safeParse({ name: "x", trigger: "DEAL_STAGE_CHANGED", condition: "Negociación", actions: [{ type: "create_task", value: "t" }] }).success).toBe(false);
+  it("rejects bad status conditions, empty actions and conditions on triggers without them", () => {
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "DEAL_STATUS_CHANGED", condition: "Ganada", actions: [{ type: "create_task", value: "t" }] }).success).toBe(false);
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "DEAL_STATUS_CHANGED", condition: "WON", actions: [{ type: "create_task", value: "t" }] }).success).toBe(true);
+    // Stage ids are checked against the database by the automations service.
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "DEAL_STAGE_CHANGED", condition: "st_proposal", actions: [{ type: "create_task", value: "t" }] }).success).toBe(true);
     expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [] }).error?.issues[0]?.message).toBe("Agrega al menos una acción");
     expect(automationInputSchema.safeParse({ name: "x", trigger: "INVOICE_PAID", condition: "algo", actions: [{ type: "create_task", value: "t" }] }).success).toBe(false);
-    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "move_stage", value: "Ganado" }] }).success).toBe(false);
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "move_stage", value: "" }] }).success).toBe(false);
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "set_status", value: "OPEN" }] }).success).toBe(false);
   });
   it("parseActions drops invalid stored actions", () => {
     expect(parseActions([{ type: "add_tag", value: "vip" }, { type: "explode", value: 1 }, null])).toEqual([{ type: "add_tag", value: "vip" }]);
@@ -284,7 +319,8 @@ describe("waits and conditions", () => {
     w.ports.shouldStop = async (condition, ctx) => {
       if (condition === "replied") return replied.has(ctx.contactId);
       if (condition === "invoice_paid") return paid.has((ctx.event.payload as { invoiceId: string }).invoiceId);
-      if (condition.startsWith("stage:")) return w.deals.some((d) => d.contactId === ctx.contactId && d.stage === condition.slice(6));
+      if (condition.startsWith("stage:")) return w.deals.some((d) => d.contactId === ctx.contactId && d.status === "OPEN" && d.stage === condition.slice(6));
+      if (condition.startsWith("status:")) return w.deals.some((d) => d.contactId === ctx.contactId && d.status === condition.slice(7));
       return false;
     };
     return { ...w, scheduled, replied, paid, setNow: (d: Date) => (now = d) };
@@ -341,10 +377,20 @@ describe("waits and conditions", () => {
 
   it("stop_if by stage", async () => {
     const w = withPauses();
-    const a = auto({ trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "stage:PROSPECT" }, { type: "create_task", value: "Llamar" }] });
+    const a = auto({ trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "stage:st_prospect" }, { type: "create_task", value: "Llamar" }] });
     await runAutomationsForEvent({ id: "e1", type: "contact.created", payload: { contactId: "c1" } }, [a], w.ports);
     expect(w.tasks).toHaveLength(0);
     expect(w.runs[0].detail.stopped).toBe("tiene una oportunidad en Prospecto");
+  });
+
+  it("stop_if by status", async () => {
+    const w = withPauses();
+    const lost = auto({ id: "l", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "status:LOST" }, { type: "create_task", value: "A" }] });
+    const won = auto({ id: "w", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "status:WON" }, { type: "create_task", value: "B" }] });
+    await runAutomationsForEvent({ id: "e1", type: "contact.created", payload: { contactId: "c1" } }, [lost, won], w.ports);
+    expect(w.tasks.map((t) => t.text)).toEqual(["B"]);
+    expect(w.runs[0].detail.stopped).toBe("tiene una oportunidad perdida");
+    expect(w.runs[1].detail.actions[0].message).toBe("Continúa: no tiene oportunidades ganadas");
   });
 
   const reminders = auto({
@@ -395,7 +441,8 @@ describe("waits and conditions", () => {
     expect(automationInputSchema.safeParse({ ...base, actions: [{ type: "create_task", value: "t" }, { type: "wait", value: "1h" }] }).success).toBe(false);
     expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "wait_due", value: "-3" }, { type: "create_task", value: "t" }] }).success).toBe(false);
     expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "invoice_paid" }, { type: "create_task", value: "t" }] }).success).toBe(false);
-    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "stage:Ganado" }, { type: "create_task", value: "t" }] }).success).toBe(false);
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "status:GANADA" }, { type: "create_task", value: "t" }] }).success).toBe(false);
+    expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", actions: [{ type: "stop_if", value: "stage:" }, { type: "create_task", value: "t" }] }).success).toBe(false);
     expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", condition: "form", actions: [{ type: "create_task", value: "t" }] }).success).toBe(true);
     expect(automationInputSchema.safeParse({ name: "x", trigger: "CONTACT_CREATED", condition: "tiktok", actions: [{ type: "create_task", value: "t" }] }).success).toBe(false);
   });

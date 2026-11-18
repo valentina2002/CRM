@@ -39,7 +39,7 @@ Next.js (App Router) + TypeScript estricto · Tailwind CSS + shadcn/ui · Postgr
 - **Auth.js v5 (beta)** con Credentials + JWT: `src/auth.config.ts` (sin BD, lo usa el proxy) y `src/auth.ts` (provider).
   El proxy es solo un chequeo optimista; cada página/acción que toca datos llama `requireUser()` de `src/lib/session.ts`.
 - Constantes de negocio (etapas con etiquetas en español, servicios, estados, disparadores, canales): `src/lib/constants.ts`.
-  En BD las etapas se guardan como enum (`PROSPECT`…); la condición de automatizaciones por etapa usa ese valor.
+  Las etapas ya no son un enum: son filas de `PipelineStage` (ver "Notas técnicas (Oportunidades A)").
 - Formato COP / fechas Bogotá / teléfonos E.164 / variables `{nombre}`: `src/lib/format.ts`. Fechas `@db.Date`
   (emisión/vencimiento) se formatean con `formatDay`, momentos con `formatDate`.
 - Colores del prototipo como tokens en `src/app/globals.css` (shadcn/ui, estilo new-york, utilidades con el paquete `cn`).
@@ -81,9 +81,9 @@ Next.js (App Router) + TypeScript estricto · Tailwind CSS + shadcn/ui · Postgr
 - Se ejecuta al instante tras cada mutación (`runAction` llama `processPendingEvents()` y devuelve `automations` →
   toast "⚡ N automatizaciones ejecutadas"). Respaldo: `GET /api/cron/process-events` (Bearer CRON_SECRET), aún sin
   programar en `vercel.json` (Hobby solo permite cron diario; decidir en Fase 6).
-- Condición: "Llega un mensaje" = contiene la palabra (sin mayúsculas ni tildes); "Cambio de etapa" = valor del enum.
+- Condición: "Llega un mensaje" = contiene la palabra (sin mayúsculas ni tildes); "Cambio de etapa" = id de la etapa.
   Hasta 5 acciones por automatización. "Enviar WhatsApp" de una automatización queda `QUEUED` (`via: AUTOMATION`)
-  hasta la Fase 4. "Mover a etapa" mueve las oportunidades del contacto que no estén en Perdido.
+  hasta la Fase 4. "Mover a etapa" mueve las oportunidades abiertas/ganadas del contacto que estén en el pipeline de esa etapa.
 
 ## Notas técnicas (Fase 4 · WhatsApp)
 - Flujo: `/api/webhooks/whatsapp` (GET verificación; POST firma `X-Hub-Signature-256` sobre el body crudo → `WebhookInbox` →
@@ -107,7 +107,7 @@ Next.js (App Router) + TypeScript estricto · Tailwind CSS + shadcn/ui · Postgr
   límite por minuto → handler → errores `{ error }` (`ApiError` con status; `DomainError` → 404/409/422). Tras una escritura
   exitosa corre `runBackgroundWork()` con `after()` (automatizaciones, WhatsApp y webhooks salientes). Fuera del proxy de sesión.
 - Validación con Zod en español (`src/lib/api/schemas.ts`, reutiliza `src/lib/validation.ts`); 422 trae `details` por campo.
-  `stage` acepta el enum o la etiqueta ("Negociación"). PATCH de contacto solo cambia los campos enviados.
+  `stage` acepta el id de la etapa o su nombre dentro del pipeline ("Negociación"). PATCH de contacto solo cambia los campos enviados.
   Respuestas con `src/lib/api/serialize.ts` (fechas ISO; `@db.Date` como `YYYY-MM-DD`).
 - API keys `crm_` + 32 caracteres; en BD solo el hash SHA-256 (`src/lib/api/keys.ts`, `src/lib/services/api-keys.ts`). El
   límite (`API_RATE_LIMIT_PER_MINUTE`, 120 por defecto) se cuenta en la fila de la key con un solo `UPDATE … RETURNING`
@@ -147,7 +147,7 @@ Next.js (App Router) + TypeScript estricto · Tailwind CSS + shadcn/ui · Postgr
 
 ## Notas técnicas (Fase 7 · Crecimiento)
 - Automatizaciones con pausas: acciones `wait` ("30m"/"4h"/"2d", máx. 90 días), `wait_due` (días relativos a `dueDate`, 9:00
-  Bogotá = 14:00 UTC) y `stop_if` (`replied` | `invoice_paid` | `stage:<STAGE>`); máx. 8 acciones y la última no puede ser
+  Bogotá = 14:00 UTC) y `stop_if` (`replied` | `invoice_paid` | `stage:<stageId>` | `status:<STATUS>`); máx. 8 acciones y la última no puede ser
   espera/condición. Motor puro: `execute()` corre hasta una pausa (`ports.schedule` → fila `AutomationJob`) o un stop;
   `resumeAutomation()` sigue desde `nextIndex` (no corre si la automatización está pausada o se borró). Pausar una
   automatización cancela sus esperas pendientes. `RunDetail.segment` "start"/"resume", `pausedUntil`, `stopped`.
@@ -162,6 +162,32 @@ Next.js (App Router) + TypeScript estricto · Tailwind CSS + shadcn/ui · Postgr
   `/f/[publicId]` excluida del proxy de sesión (matcher `f/`). Honeypot `website`; consentimiento obligatorio (Ley 1581 de 2012).
 - Reportes: cálculo puro `src/lib/reports.ts` (pruebas) + consultas `services/reports.ts`; página `/reportes?periodo=30|90|365`.
 - Respuestas rápidas: modelo `QuickReply` (`services/quick-replies.ts`); sin filas se muestran las 4 por defecto.
+
+## Notas técnicas (Oportunidades A · pipelines personalizables)
+- Modelo: `Pipeline` (nombre, orden, `isDefault`) → `PipelineStage` (nombre, orden, `probability` 0–100, `marksWon`) → `Deal.stageId`
+  (el pipeline se llega por la etapa; no hay `Deal.pipelineId`). `Deal.status` (`OPEN`/`WON`/`LOST`/`ABANDONED`) va aparte de la
+  etapa, con `lostReason`, `closedAt`, `stageChangedAt`, `statusChangedAt`, `ownerId` (User), `source`, `tags`, `expectedCloseAt`
+  (`@db.Date`) y `closeDateSlips`/`closeDateSlipDays` (cada vez que el cierre previsto se mueve a una fecha posterior).
+- Migraciones `20261118010000_pipelines_schema` + `20261118010100_pipelines_backfill` (dos pasos porque un valor nuevo de enum no se
+  puede usar en la misma transacción). La segunda crea "Ventas" con ids fijos `pl_ventas`, `st_prospect`, `st_proposal`,
+  `st_negotiation`, `st_active` (el seed usa los mismos), pasa Perdido → `LOST`, Cliente activo → `WON`, y reescribe condiciones y
+  acciones de automatizaciones (mover a Perdido → `set_status LOST`; `stage:LOST` → `status:LOST`).
+- Reglas puras en `src/lib/deals.ts` (pruebas en `deals.test.ts`): estados y etiquetas, `statusAfterMove()` (etapa `marksWon` gana; salir
+  de ella reabre una ganada), `closeDateSlip()`, filtros URL ⇄ objeto ⇄ Prisma `where` (`parseDealFilters`, `filtersToParams`,
+  `buildDealWhere`, `dealOrderBy`), preferencias de tarjeta (`parseCardPrefs`, guardadas en `User.preferences.dealCard`).
+- Servicios: `services/pipelines.ts` (CRUD, `defaultStage(tx)` = primera etapa del pipeline principal, la usan contactos, inbox de
+  WhatsApp/Meta y API; no deja quitar etapas con oportunidades o usadas por automatizaciones; `resolveStageRef()` para la API),
+  `services/deals.ts` (`patchDeal()` aplica cualquier cambio en una transacción, registra historial y emite `deal.stage_changed`
+  {from, to, fromName, toName, pipelineId} y `deal.status_changed` {from, to, reason}), `services/deal-views.ts` (listas guardadas y
+  tarjeta, por usuaria).
+- UI `/oportunidades` (tablero/lista; todo el estado en la URL: `p`, `vista`, `lista`, `estado`, `resp`, `fuente`, `etiqueta`, `min`,
+  `max`, `desde`, `hasta`, `sinfecha`, `orden`, `q`) y `/oportunidades/pipelines`. Componentes en `src/components/opportunities/*`.
+  `/pipeline` redirige a `/oportunidades` (en `next.config.ts`; un `redirect()` en la página rompe la validación de prerender).
+- Automatizaciones: valores de etapa = ids (validados contra la BD en `services/automations.ts`), disparador `DEAL_STATUS_CHANGED`,
+  acción `set_status` (solo oportunidades abiertas del contacto), nombres de etapa por `StageCatalogProvider` en la UI y
+  `ports.stageNames` en el motor.
+- La base local (`prisma dev`) es la misma para todas las copias del repo: la copia que tenga el código viejo deja de funcionar con
+  ella después de esta migración.
 
 ## Reglas
 - Idioma: **interfaz, textos y mensajes en español (Colombia)**. Código, nombres de variables y commits en inglés.

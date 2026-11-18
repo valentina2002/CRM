@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SERVICES, STAGES } from "@/lib/constants";
+import { SERVICES } from "@/lib/constants";
+import { DEAL_STATUSES, NEEDS_REASON } from "@/lib/deals";
 import { normalizePhone } from "@/lib/format";
 
 /** Trims, drops empties and removes case-insensitive duplicates, keeping the first spelling. */
@@ -34,8 +35,6 @@ export const copAmount = z.preprocess(
   z.number().int().min(0, "El valor no puede ser negativo").max(10_000_000_000, "Valor demasiado alto"),
 );
 
-const stageEnum = z.enum(STAGES.map((s) => s.value) as [string, ...string[]]);
-
 export const contactInputSchema = z.object({
   name: z.string().trim().min(1, "El nombre es obligatorio").max(120),
   company: optionalText(160),
@@ -63,15 +62,65 @@ export const contactInputSchema = z.object({
 });
 export type ContactInput = z.output<typeof contactInputSchema>;
 
-export const dealInputSchema = z.object({
-  contactId: z.string().min(1, "Elige un contacto"),
-  title: z.string().trim().min(1, "Escribe un título").max(160),
-  value: copAmount,
-  stage: stageEnum,
-});
+const optionalDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida")
+  .or(z.literal(""))
+  .nullable()
+  .optional()
+  .transform((v) => v || null);
+
+export const dealStatusSchema = z.enum(DEAL_STATUSES, "Estado inválido");
+
+export const dealInputSchema = z
+  .object({
+    contactId: z.string().min(1, "Elige un contacto"),
+    title: z.string().trim().min(1, "Escribe un título").max(160),
+    value: copAmount,
+    stageId: z.string().min(1, "Elige la etapa"),
+    status: dealStatusSchema.default("OPEN"),
+    lostReason: optionalText(300),
+    ownerId: z.string().max(60).nullable().optional().transform((v) => v || null),
+    source: optionalText(60),
+    expectedCloseAt: optionalDay,
+    tags: z.union([z.string(), z.array(z.string())]).optional().transform((v) => normalizeTags(v)),
+  })
+  .superRefine((v, ctx) => {
+    if (NEEDS_REASON.includes(v.status) && !v.lostReason) {
+      ctx.addIssue({ code: "custom", path: ["lostReason"], message: "Escribe la razón (perdida o abandonada)" });
+    }
+  });
 export type DealInput = z.output<typeof dealInputSchema>;
 
-export const stageChangeSchema = z.object({ dealId: z.string().min(1), stage: stageEnum });
+export const stageChangeSchema = z.object({ dealId: z.string().min(1), stageId: z.string().min(1, "Elige la etapa") });
+
+export const statusChangeSchema = z
+  .object({ dealId: z.string().min(1), status: dealStatusSchema, reason: optionalText(300) })
+  .superRefine((v, ctx) => {
+    if (NEEDS_REASON.includes(v.status) && !v.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Escribe la razón" });
+  });
+
+const stageInputSchema = z.object({
+  id: z.string().max(60).optional(),
+  name: z.string().trim().min(1, "Cada etapa necesita un nombre").max(60),
+  probability: z.coerce.number().int().min(0, "La probabilidad va de 0 a 100").max(100, "La probabilidad va de 0 a 100"),
+  marksWon: z.boolean().default(false),
+});
+
+export const pipelineInputSchema = z
+  .object({
+    name: z.string().trim().min(1, "Ponle un nombre al pipeline").max(80),
+    stages: z.array(stageInputSchema).min(1, "Agrega al menos una etapa").max(20, "Máximo 20 etapas"),
+  })
+  .superRefine((v, ctx) => {
+    const seen = new Set<string>();
+    v.stages.forEach((s, i) => {
+      const key = s.name.toLocaleLowerCase("es-CO");
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["stages", i, "name"], message: `La etapa “${s.name}” está repetida` });
+      seen.add(key);
+    });
+  });
+export type PipelineInput = z.output<typeof pipelineInputSchema>;
 
 export const taskInputSchema = z.object({
   text: z.string().trim().min(1, "Escribe la tarea").max(300),

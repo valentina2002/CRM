@@ -6,13 +6,13 @@ import { useDeferredValue, useState } from "react";
 import { deleteContactAction } from "@/app/(app)/crm-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { Stage } from "@/generated/prisma/enums";
+import type { DealStatus } from "@/generated/prisma/enums";
 import { formatCOP, formatPhone } from "@/lib/format";
-import { Chip, StageChip } from "./chip";
+import { Chip, DealChip } from "./chip";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ContactFormDialog, type ContactFormValues } from "./contact-form-dialog";
 
-export type ContactRow = ContactFormValues & { stage: Stage | null };
+export type ContactRow = ContactFormValues & { deal: { stage: string; status: DealStatus } | null };
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
@@ -81,7 +81,7 @@ export function ContactsTable({ contacts }: { contacts: ContactRow[] }) {
                     <div className="text-[12.5px] text-muted-foreground">{c.email}</div>
                   </td>
                   <td className="hidden px-3 py-[11px] align-middle md:table-cell">{c.service}</td>
-                  <td className="px-3 py-[11px] align-middle">{c.stage ? <StageChip stage={c.stage} /> : null}</td>
+                  <td className="px-3 py-[11px] align-middle">{c.deal ? <DealChip stage={c.deal.stage} status={c.deal.status} /> : null}</td>
                   <td className="hidden px-3 py-[11px] align-middle lg:table-cell">
                     {c.tags.map((t) => (
                       <Chip key={t}>{t}</Chip>

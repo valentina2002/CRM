@@ -60,8 +60,15 @@ components:
               message: { type: string, example: Correo no válido }
     Stage:
       type: string
-      enum: [PROSPECT, PROPOSAL_SENT, NEGOTIATION, ACTIVE_CLIENT, LOST]
-      description: También acepta la etiqueta en español ("Negociación", "Cliente activo"…).
+      description: >-
+        Etapa del pipeline: su id o su nombre dentro del pipeline ("Negociación", sin importar mayúsculas ni tildes). Las etapas las
+        define cada cliente en Oportunidades → Pipelines. Por compatibilidad también acepta PROSPECT, PROPOSAL_SENT, NEGOTIATION y
+        ACTIVE_CLIENT mientras existan esas etapas del pipeline "Ventas".
+      example: Negociación
+    DealStatus:
+      type: string
+      enum: [OPEN, WON, LOST, ABANDONED]
+      description: Abierta, ganada, perdida o abandonada. LOST y ABANDONED piden `lostReason`.
     Service:
       type: string
       enum: [SEO técnico, SEO local, Contenidos / blog, Auditoría SEO, SEO para IA (GEO)]
@@ -98,9 +105,17 @@ components:
         id: { type: string }
         contactId: { type: string }
         title: { type: string }
-        stage: { $ref: '#/components/schemas/Stage' }
-        stageLabel: { type: string, example: Negociación }
+        pipelineId: { type: string }
+        pipeline: { type: string, example: Ventas }
+        stageId: { type: string }
+        stage: { type: string, description: Nombre de la etapa, example: Negociación }
+        status: { $ref: '#/components/schemas/DealStatus' }
         value: { type: integer, description: COP }
+        source: { type: [string, 'null'], example: form }
+        tags: { type: array, items: { type: string } }
+        expectedCloseDate: { type: [string, 'null'], format: date, description: Cierre previsto (YYYY-MM-DD) }
+        lostReason: { type: [string, 'null'] }
+        closedAt: { type: [string, 'null'], format: date-time, description: Cuándo se ganó, perdió o abandonó }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     Message:
@@ -142,7 +157,7 @@ components:
       required: [id, type, createdAt, data]
       properties:
         id: { type: string, example: evt_cmwb2x0q10003 }
-        type: { type: string, enum: [contact.created, message.received, message.sent, deal.stage_changed, invoice.paid, invoice.overdue, ping] }
+        type: { type: string, enum: [contact.created, message.received, message.sent, deal.stage_changed, deal.status_changed, invoice.paid, invoice.overdue, ping] }
         createdAt: { type: string, format: date-time, example: "2026-11-06T20:00:00-05:00" }
         data:
           type: object
@@ -213,7 +228,9 @@ paths:
       tags: [Oportunidades]
       summary: Listar oportunidades
       parameters:
-        - { in: query, name: stage, schema: { $ref: '#/components/schemas/Stage' } }
+        - { in: query, name: pipelineId, schema: { type: string }, description: Sin pipelineId lista todos los pipelines }
+        - { in: query, name: stage, schema: { $ref: '#/components/schemas/Stage' }, description: Por nombre se busca en pipelineId (o en el pipeline principal) }
+        - { in: query, name: status, schema: { $ref: '#/components/schemas/DealStatus' } }
         - { in: query, name: contactId, schema: { type: string } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Deal' } }, total: { type: integer } } } } } }
@@ -231,9 +248,15 @@ paths:
               properties:
                 contactId: { type: string }
                 title: { type: string }
-                stage: { $ref: '#/components/schemas/Stage' }
                 value: { type: integer, minimum: 0 }
-            example: { contactId: "<id del contacto>", title: Auditoría SEO, value: 800000 }
+                pipelineId: { type: string, description: Sin pipelineId va al pipeline principal }
+                stage: { $ref: '#/components/schemas/Stage' }
+                status: { $ref: '#/components/schemas/DealStatus' }
+                lostReason: { type: [string, 'null'] }
+                source: { type: [string, 'null'], description: "Por defecto: api" }
+                expectedCloseDate: { type: [string, 'null'], format: date }
+                tags: { type: array, items: { type: string } }
+            example: { contactId: "<id del contacto>", title: Auditoría SEO, value: 800000, stage: Prospecto, expectedCloseDate: "2026-12-15" }
       responses:
         '201': { description: Creada, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Deal' } } } } } }
         '404': { description: Contacto no encontrado }
@@ -242,13 +265,26 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     patch:
       tags: [Oportunidades]
-      summary: Cambiar etapa, valor o título
-      description: Un cambio de etapa emite `deal.stage_changed` (igual que el Kanban).
+      summary: Cambiar etapa, estado, valor u otros datos
+      description: >-
+        Solo cambia lo que envías. Un cambio de etapa emite `deal.stage_changed` y uno de estado `deal.status_changed`. Mover a una
+        etapa marcada como "ganada" marca la oportunidad como ganada. Para pasarla a otro pipeline envía `pipelineId` y `stage`.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { stage: { $ref: '#/components/schemas/Stage' }, value: { type: integer }, title: { type: string } } }
+            schema:
+              type: object
+              properties:
+                pipelineId: { type: string }
+                stage: { $ref: '#/components/schemas/Stage' }
+                status: { $ref: '#/components/schemas/DealStatus' }
+                lostReason: { type: [string, 'null'] }
+                value: { type: integer }
+                title: { type: string }
+                source: { type: [string, 'null'] }
+                expectedCloseDate: { type: [string, 'null'], format: date }
+                tags: { type: array, items: { type: string } }
             example: { stage: Negociación }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Deal' } } } } } }

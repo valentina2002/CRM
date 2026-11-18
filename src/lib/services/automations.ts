@@ -4,6 +4,19 @@ import { AUTOMATION_TEMPLATES } from "@/lib/automation-templates";
 import { db } from "@/lib/db";
 import { DomainError, logActivity } from "./core";
 
+/** Stage ids are free text in the schema: make sure the ones an automation uses exist. */
+async function assertStagesExist(input: AutomationInput) {
+  const ids = new Set<string>();
+  if (input.trigger === "DEAL_STAGE_CHANGED" && input.condition) ids.add(input.condition);
+  for (const a of input.actions) {
+    if (a.type === "move_stage") ids.add(a.value);
+    if (a.type === "stop_if" && a.value.startsWith("stage:")) ids.add(a.value.slice(6));
+  }
+  if (ids.size === 0) return;
+  const found = await db.pipelineStage.count({ where: { id: { in: [...ids] } } });
+  if (found !== ids.size) throw new DomainError("Una de las etapas elegidas ya no existe; vuelve a elegirla");
+}
+
 export async function listAutomations() {
   return db.automation.findMany({
     orderBy: [{ createdAt: "asc" }, { id: "asc" }], // id breaks ties (seeded rows share createdAt)
@@ -15,6 +28,7 @@ export async function listAutomations() {
 }
 
 export async function createAutomation(input: AutomationInput, active = true) {
+  await assertStagesExist(input);
   return db.$transaction(async (tx) => {
     const automation = await tx.automation.create({ data: { ...input, active } });
     await logActivity(tx, { type: "automation.saved", text: `Automatización “${automation.name}” creada` });
@@ -33,6 +47,7 @@ export async function createAutomationFromTemplate(key: string) {
 export async function updateAutomation(id: string, input: AutomationInput) {
   const exists = await db.automation.findUnique({ where: { id }, select: { id: true } });
   if (!exists) throw new DomainError("Automatización no encontrada", "not_found");
+  await assertStagesExist(input);
   return db.$transaction(async (tx) => {
     const automation = await tx.automation.update({ where: { id }, data: input });
     await logActivity(tx, { type: "automation.saved", text: `Automatización “${automation.name}” guardada` });

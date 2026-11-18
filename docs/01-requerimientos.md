@@ -28,10 +28,26 @@ por cobrar (pendientes + vencidas) con número de vencidas, mensajes sin leer. B
   - **Etiquetas** (agregar / quitar).
   - **Notas**: varias notas con fecha (no un solo campo de texto).
 
-### 3. Pipeline
-- Etapas fijas (configurables más adelante): Prospecto · Propuesta enviada · Negociación · Cliente activo · Perdido.
-- Kanban con arrastrar y soltar + selector de etapa en la tarjeta (móvil). Totales por columna.
-- Cambiar de etapa registra actividad y emite `deal.stage_changed`.
+### 3. Oportunidades (antes "Pipeline") — actualizado 18 nov 2026 (Oportunidades A)
+- **Pipelines personalizables** (como GoHighLevel): cada cliente crea los pipelines que necesite y define sus etapas (nombre, orden,
+  probabilidad de cierre 0–100 % y si la etapa "marca ganada"). Uno es el **principal**: ahí caen las oportunidades de los contactos
+  nuevos (a mano, WhatsApp, Facebook, Instagram, formularios, API). El pipeline inicial "Ventas" trae Prospecto (10 %) · Propuesta
+  enviada (40 %) · Negociación (70 %) · Cliente activo (100 %, marca ganada).
+- No se puede quitar una etapa con oportunidades ni que use una automatización; no se puede borrar el último pipeline ni uno con
+  oportunidades.
+- **Estado** aparte de la etapa: Abierta · Ganada · Perdida · Abandonada. Perdida/Abandonada piden la razón. Mover a una etapa que
+  marca ganada la gana; sacar de ahí una ganada la reabre. "Perdido" dejó de ser etapa (la migración lo pasó a estado).
+- Campos de la oportunidad: nombre, contacto, pipeline/etapa, estado (+ razón), valor, responsable (usuario), fuente, cierre
+  previsto, etiquetas propias. Se guardan las fechas del último cambio de etapa y de estado, y cuántas veces/días se pospuso el cierre
+  previsto (para el riesgo del pronóstico).
+- Vista **tablero** (Kanban con arrastrar y soltar, selector de etapa en móvil, totales y probabilidad por columna) o **lista**
+  (tabla ordenable). Búsqueda (nombre, contacto, empresa, correo, teléfono), **filtros avanzados** (estado, responsable, fuente,
+  etiqueta, rango de valor, cierre previsto o sin fecha), ordenar, y **listas guardadas** por usuaria y pipeline.
+- **Personalizar la tarjeta** por usuaria: diseño (por defecto / compacto / sin etiquetas), qué campos y en qué orden, y actividades
+  rápidas (llamar, conversación, tareas pendientes, notas, etiquetas del contacto) con contadores.
+- Cambiar de etapa emite `deal.stage_changed`; cambiar de estado emite `deal.status_changed`. Todo queda en el historial del contacto.
+- Parte B (pendiente): pronóstico (ingresos máximos/esperados/ganados, oportunidades en riesgo, calidad de datos, agrupado por
+  estado/etapa/responsable/fuente, cronograma por mes), acciones en lote e importar CSV.
 
 ### 4. Conversaciones (WhatsApp)
 - Bandeja: lista de chats (último mensaje, hora, no leídos) + panel de chat.
@@ -64,10 +80,10 @@ por cobrar (pendientes + vencidas) con número de vencidas, mensajes sin leer. B
 - Duplicar cuenta del mes anterior (caso de uso principal: cobro mensual recurrente con las actividades realizadas).
 
 ### 6. Automatizaciones
-- Disparadores: contacto creado · mensaje entrante (condición: contiene palabra clave) · cambio de etapa (condición: etapa) ·
-  cuenta pagada · cuenta vencida.
+- Disparadores: contacto creado · mensaje entrante (condición: contiene palabra clave) · cambio de etapa (condición: etapa de
+  cualquier pipeline) · cambio de estado de la oportunidad (condición: ganada/perdida/abandonada/abierta) · cuenta pagada · cuenta vencida.
 - Acciones (hasta 8 en orden): enviar WhatsApp (texto con variables `{nombre} {empresa} {factura} {valor} {vence}`; sale por el
-  último canal del cliente), agregar etiqueta, mover a etapa, crear tarea, **esperar** X tiempo, **esperar hasta la fecha límite**
+  último canal del cliente), agregar etiqueta, mover a etapa, cambiar estado de la oportunidad, crear tarea, **esperar** X tiempo, **esperar hasta la fecha límite**
   de la cuenta de cobro y **detener si…** (respondió / pagada / etapa). Futuro: enviar plantilla, webhook.
 - Disparadores agregados en la Fase 7: "Se envía una cuenta de cobro"; "Se crea un contacto" con filtro por origen.
 - Activar/pausar, contador de ejecuciones, historial de ejecuciones con resultado.

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { CHANNEL_LABEL } from "@/lib/constants";
 import { formatCOP, formatDate, formatPhone, initials } from "@/lib/format";
 import { getContactSheet, listAllTags } from "@/lib/services/contacts";
+import { listOwners } from "@/lib/services/deals";
+import { listPipelines } from "@/lib/services/pipelines";
 import { cn } from "@/lib/utils";
 import { Avatar, Card, Chip } from "./chip";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -30,7 +32,7 @@ const SOURCE_LABEL: Record<string, string> = {
  * must have checked the session. Reused by /contactos/[id] and, in Phase 4, by the chat side panel.
  */
 export async function ContactSheet({ contactId, compact = false }: { contactId: string; compact?: boolean }) {
-  const [contact, allTags] = await Promise.all([getContactSheet(contactId), listAllTags()]);
+  const [contact, allTags, pipelines, owners] = await Promise.all([getContactSheet(contactId), listAllTags(), listPipelines(), listOwners()]);
   if (!contact) notFound();
 
   const formValues = {
@@ -130,7 +132,24 @@ export async function ContactSheet({ contactId, compact = false }: { contactId: 
         <ContactSheetTabs
           data={{
             contactId: contact.id,
-            deals: contact.deals.map((d) => ({ id: d.id, title: d.title, value: d.value, stage: d.stage })),
+            pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, isDefault: p.isDefault, stages: p.stages.map((s) => ({ id: s.id, name: s.name, probability: s.probability, marksWon: s.marksWon })) })),
+            owners,
+            deals: contact.deals.map((d) => ({
+              id: d.id,
+              title: d.title,
+              value: d.value,
+              status: d.status,
+              stageId: d.stageId,
+              ownerId: d.ownerId,
+              ownerName: owners.find((o) => o.id === d.ownerId)?.name ?? null,
+              source: d.source,
+              tags: d.tags,
+              expectedCloseAt: d.expectedCloseAt ? d.expectedCloseAt.toISOString().slice(0, 10) : null,
+              lostReason: d.lostReason,
+              stageChangedAt: d.stageChangedAt.toISOString(),
+              createdAt: d.createdAt.toISOString(),
+              contact: { id: contact.id, name: contact.name, company: contact.company, phone: contact.phone, tags: contact.tags, notes: contact.notes.length, openTasks: contact.tasks.filter((t) => !t.done).length },
+            })),
             activity: contact.activity.map((a) => ({ id: a.id, text: a.text, type: a.type, createdAt: a.createdAt })),
             tasks: contact.tasks.map((t) => ({ id: t.id, text: t.text, done: t.done, dueAt: t.dueAt })),
             tags: contact.tags,

@@ -4,7 +4,7 @@ import { toBogotaISO } from "@/lib/format";
 
 // Outgoing webhooks (docs/04-api.md): pure helpers. The DB side lives in src/lib/services/webhooks-out.ts.
 
-export const WEBHOOK_EVENTS = ["contact.created", "message.received", "message.sent", "deal.stage_changed", "invoice.paid", "invoice.overdue"] as const;
+export const WEBHOOK_EVENTS = ["contact.created", "message.received", "message.sent", "deal.stage_changed", "deal.status_changed", "invoice.paid", "invoice.overdue"] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
 
 export const WEBHOOK_EVENT_LABEL: Record<WebhookEventType, string> = {
@@ -12,6 +12,7 @@ export const WEBHOOK_EVENT_LABEL: Record<WebhookEventType, string> = {
   "message.received": "Llega un mensaje de un cliente",
   "message.sent": "El CRM envía un mensaje",
   "deal.stage_changed": "Una oportunidad cambia de etapa",
+  "deal.status_changed": "Una oportunidad se gana, se pierde o se abandona",
   "invoice.paid": "Se paga una cuenta de cobro",
   "invoice.overdue": "Una cuenta de cobro se vence",
 };

@@ -2,11 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import type { Stage } from "@/generated/prisma/enums";
 import { fail, runAction } from "@/lib/action-result";
 import { requireUser } from "@/lib/session";
 import { addTag, createContact, deleteContact, listContactOptions, mergeContacts, removeTag, updateContact } from "@/lib/services/contacts";
-import { changeDealStage, createDeal, deleteDeal, updateDeal } from "@/lib/services/deals";
+import { changeDealStage, changeDealStatus, createDeal, deleteDeal, updateDeal } from "@/lib/services/deals";
 import { addNote, createTask, deleteNote, deleteTask, toggleTask, updateNote } from "@/lib/services/tasks-notes";
 import {
   contactInputSchema,
@@ -14,6 +13,7 @@ import {
   firstError,
   noteInputSchema,
   stageChangeSchema,
+  statusChangeSchema,
   tagInputSchema,
   taskInputSchema,
 } from "@/lib/validation";
@@ -78,19 +78,31 @@ export async function createDealAction(raw: unknown) {
   });
 }
 
-export async function changeStageAction(dealId: string, stage: string) {
+export async function changeStageAction(dealId: string, stageId: string) {
   await requireUser();
-  const parsed = stageChangeSchema.safeParse({ dealId, stage });
+  const parsed = stageChangeSchema.safeParse({ dealId, stageId });
   if (!parsed.success) return fail("Etapa inválida");
   return runAction(async () => {
-    await changeDealStage(parsed.data.dealId, parsed.data.stage as Stage);
+    const deal = await changeDealStage(parsed.data.dealId, parsed.data.stageId);
+    return { status: deal.status };
   });
 }
 
+export async function changeStatusAction(dealId: string, status: string, reason?: string | null) {
+  await requireUser();
+  const parsed = statusChangeSchema.safeParse({ dealId, status, reason: reason ?? "" });
+  if (!parsed.success) return fail(firstError(parsed.error));
+  return runAction(async () => {
+    await changeDealStatus(parsed.data.dealId, parsed.data.status, parsed.data.reason);
+  });
+}
+
+/** Full edit from the deal dialog (the contact of a deal does not change). */
 export async function updateDealAction(dealId: string, raw: unknown) {
   await requireUser();
-  const parsed = dealInputSchema.pick({ title: true, value: true }).safeParse(raw);
-  if (!parsed.success || !id.safeParse(dealId).success) return fail(parsed.error ? firstError(parsed.error) : "Oportunidad inválida");
+  if (!id.safeParse(dealId).success) return fail("Oportunidad inválida");
+  const parsed = dealInputSchema.safeParse({ ...(raw as object), contactId: "-" });
+  if (!parsed.success) return fail(firstError(parsed.error));
   return runAction(async () => {
     await updateDeal(dealId, parsed.data);
   });

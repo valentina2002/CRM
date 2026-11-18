@@ -58,10 +58,10 @@ describe("report", () => {
     const r = computeReport({
       ...base,
       contacts: [
-        { id: "1", source: "form", service: null, createdAt: NOW, stages: ["ACTIVE_CLIENT"] },
-        { id: "2", source: "form", service: null, createdAt: NOW, stages: ["PROSPECT"] },
-        { id: "3", source: "instagram", service: null, createdAt: NOW, stages: [] },
-        { id: "4", source: null, service: null, createdAt: NOW, stages: [] },
+        { id: "1", source: "form", service: null, createdAt: NOW, statuses: ["WON"] },
+        { id: "2", source: "form", service: null, createdAt: NOW, statuses: ["OPEN"] },
+        { id: "3", source: "instagram", service: null, createdAt: NOW, statuses: [] },
+        { id: "4", source: null, service: null, createdAt: NOW, statuses: ["LOST"] },
       ],
     });
     expect(r.sources).toEqual([
@@ -72,15 +72,15 @@ describe("report", () => {
     expect([r.newContacts, r.newClients]).toEqual([4, 1]);
   });
 
-  it("closing rate counts deals won or lost in the period", () => {
+  it("closing rate counts deals won, lost or abandoned in the period (by closedAt)", () => {
     const r = computeReport({
       ...base,
       deals: [
-        { stage: "ACTIVE_CLIENT", updatedAt: d("2026-11-01T00:00:00Z") },
-        { stage: "LOST", updatedAt: d("2026-10-01T00:00:00Z") },
-        { stage: "LOST", updatedAt: d("2026-10-02T00:00:00Z") },
-        { stage: "ACTIVE_CLIENT", updatedAt: d("2025-01-01T00:00:00Z") },
-        { stage: "PROSPECT", updatedAt: NOW },
+        { status: "WON", closedAt: d("2026-11-01T00:00:00Z") },
+        { status: "LOST", closedAt: d("2026-10-01T00:00:00Z") },
+        { status: "ABANDONED", closedAt: d("2026-10-02T00:00:00Z") },
+        { status: "WON", closedAt: d("2025-01-01T00:00:00Z") },
+        { status: "OPEN", closedAt: null },
       ],
     });
     expect(r.closeRate).toBeCloseTo(1 / 3);

@@ -1,5 +1,3 @@
-import { STAGE_LABEL } from "@/lib/constants";
-import type { Stage } from "@/generated/prisma/enums";
 
 // JSON shapes returned by the public API (see docs/openapi.yaml). Structural input types keep this file pure.
 
@@ -35,14 +33,37 @@ export function serializeContact(c: {
   };
 }
 
-export function serializeDeal(d: { id: string; contactId: string; title: string; stage: Stage; value: number; createdAt: Date; updatedAt: Date }) {
+export function serializeDeal(d: {
+  id: string;
+  contactId: string;
+  title: string;
+  stageId: string;
+  stage: { name: string; pipelineId: string; pipeline: { name: string } };
+  status: string;
+  value: number;
+  source: string | null;
+  tags: string[];
+  expectedCloseAt: Date | null;
+  lostReason: string | null;
+  closedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
   return {
     id: d.id,
     contactId: d.contactId,
     title: d.title,
-    stage: d.stage,
-    stageLabel: STAGE_LABEL[d.stage],
+    pipelineId: d.stage.pipelineId,
+    pipeline: d.stage.pipeline.name,
+    stageId: d.stageId,
+    stage: d.stage.name,
+    status: d.status,
     value: d.value,
+    source: d.source,
+    tags: d.tags,
+    expectedCloseDate: dayOf(d.expectedCloseAt),
+    lostReason: d.lostReason,
+    closedAt: iso(d.closedAt),
     createdAt: iso(d.createdAt),
     updatedAt: iso(d.updatedAt),
   };

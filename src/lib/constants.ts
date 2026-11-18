@@ -1,18 +1,4 @@
-import type { Channel, InvoiceStatus, Stage, TriggerType } from "@/generated/prisma/enums";
-
-/** Pipeline stages in board order, with their Spanish labels (same as the prototype). */
-export const STAGES: readonly { value: Stage; label: string }[] = [
-  { value: "PROSPECT", label: "Prospecto" },
-  { value: "PROPOSAL_SENT", label: "Propuesta enviada" },
-  { value: "NEGOTIATION", label: "Negociación" },
-  { value: "ACTIVE_CLIENT", label: "Cliente activo" },
-  { value: "LOST", label: "Perdido" },
-];
-
-export const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s.value, s.label])) as Record<Stage, string>;
-
-/** Open pipeline = Prospecto + Propuesta enviada + Negociación. */
-export const OPEN_STAGES: readonly Stage[] = ["PROSPECT", "PROPOSAL_SENT", "NEGOTIATION"];
+import type { Channel, InvoiceStatus, TriggerType } from "@/generated/prisma/enums";
 
 export const SERVICES = [
   "SEO técnico",
@@ -32,7 +18,8 @@ export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
 export const TRIGGER_LABEL: Record<TriggerType, string> = {
   CONTACT_CREATED: "Se crea un contacto",
   MESSAGE_RECEIVED: "Llega un mensaje",
-  DEAL_STAGE_CHANGED: "Un negocio cambia de etapa",
+  DEAL_STAGE_CHANGED: "Una oportunidad cambia de etapa",
+  DEAL_STATUS_CHANGED: "Una oportunidad cambia de estado",
   INVOICE_SENT: "Se envía una cuenta de cobro",
   INVOICE_PAID: "Se paga una cuenta de cobro",
   INVOICE_OVERDUE: "Una cuenta de cobro se vence",
@@ -42,6 +29,7 @@ export const ACTION_LABEL = {
   send_whatsapp: "Enviar WhatsApp",
   add_tag: "Agregar etiqueta",
   move_stage: "Mover a etapa",
+  set_status: "Cambiar estado de la oportunidad",
   create_task: "Crear tarea",
   wait: "Esperar",
   wait_due: "Esperar hasta la fecha límite",

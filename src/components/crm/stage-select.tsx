@@ -1,30 +1,29 @@
 "use client";
 
 import { changeStageAction } from "@/app/(app)/crm-actions";
+import type { StageOption } from "@/components/opportunities/types";
 import { NativeSelect } from "@/components/ui/native-select";
-import type { Stage } from "@/generated/prisma/enums";
-import { STAGES, STAGE_LABEL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useAction } from "./use-action";
 
-/** Stage picker; changing it moves the deal (and emits deal.stage_changed). */
-export function StageSelect({ dealId, stage, className, onChanged }: { dealId: string; stage: Stage; className?: string; onChanged?: (s: Stage) => void }) {
+/** Stage picker for one deal (stages of its pipeline); changing it moves the deal and emits deal.stage_changed. */
+export function StageSelect({ dealId, stageId, stages, className }: { dealId: string; stageId: string; stages: StageOption[]; className?: string }) {
   const { pending, run } = useAction();
   return (
     <NativeSelect
       aria-label="Etapa"
-      value={stage}
+      value={stageId}
       disabled={pending}
       className={cn("h-8 text-xs text-muted-foreground", className)}
       onChange={(e) => {
-        const next = e.target.value as Stage;
-        onChanged?.(next);
-        run(() => changeStageAction(dealId, next), { success: `Movido a ${STAGE_LABEL[next]}` });
+        const next = stages.find((s) => s.id === e.target.value);
+        if (!next) return;
+        run(() => changeStageAction(dealId, next.id), { success: next.marksWon ? `Movida a ${next.name} y marcada como ganada` : `Movida a ${next.name}` });
       }}
     >
-      {STAGES.map((s) => (
-        <option key={s.value} value={s.value}>
-          {s.label}
+      {stages.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.name}
         </option>
       ))}
     </NativeSelect>

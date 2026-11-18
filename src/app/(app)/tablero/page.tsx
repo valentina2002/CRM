@@ -22,7 +22,7 @@ export default function TableroPage() {
 
 async function Dashboard() {
   await requireUser();
-  const { kpis, tasks, pendingTasks, activity } = await getDashboard();
+  const { kpis, tasks, pendingTasks, activity, pipelineName } = await getDashboard();
   const monthName = new Intl.DateTimeFormat("es-CO", { month: "long", timeZone: "America/Bogota" }).format(new Date());
 
   return (
@@ -31,7 +31,7 @@ async function Dashboard() {
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
         <Kpi label="Contactos" value={String(kpis.contacts)} sub={`${kpis.activeClients} cliente${kpis.activeClients === 1 ? "" : "s"} activo${kpis.activeClients === 1 ? "" : "s"}`} href="/contactos" />
-        <Kpi label="Pipeline abierto" value={formatCOP(kpis.pipelineOpen)} sub={`${kpis.pipelineOpenCount} oportunidad${kpis.pipelineOpenCount === 1 ? "" : "es"}`} href="/pipeline" />
+        <Kpi label="Pipeline abierto" value={formatCOP(kpis.pipelineOpen)} sub={`${kpis.pipelineOpenCount} oportunidad${kpis.pipelineOpenCount === 1 ? "" : "es"}`} href="/oportunidades" />
         <Kpi label="Cobrado en el mes" value={formatCOP(kpis.collectedThisMonth)} sub={`${kpis.collectedThisMonthCount} pagada${kpis.collectedThisMonthCount === 1 ? "" : "s"} en ${monthName}`} href="/cuentas-de-cobro" />
         <Kpi
           label="Por cobrar"
@@ -44,15 +44,15 @@ async function Dashboard() {
       </div>
 
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <Card title="Valor por etapa del pipeline">
+        <Card title={`Valor por etapa · ${pipelineName}`}>
           {kpis.byStage.map((b) => (
-            <div key={b.stage} className="my-[9px] flex items-center gap-2.5 text-[13px]">
+            <div key={b.key} className="my-[9px] flex items-center gap-2.5 text-[13px]">
               <div className="w-[130px] shrink-0">
                 {b.label} <span className="text-[12.5px] text-muted-foreground">({b.count})</span>
               </div>
               <div className="h-2.5 flex-1 overflow-hidden rounded-[5px] bg-secondary" role="presentation">
                 <div
-                  className={cn("h-full rounded-[5px]", b.stage === "LOST" ? "bg-[#b9c2cf]" : "bg-primary")}
+                  className={cn("h-full rounded-[5px]", b.muted ? "bg-[#b9c2cf]" : "bg-primary")}
                   style={{ width: `${(b.value / kpis.maxStageValue) * 100}%` }}
                 />
               </div>

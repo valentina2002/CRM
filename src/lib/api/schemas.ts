@@ -1,6 +1,5 @@
 import { z } from "zod";
-import type { Stage } from "@/generated/prisma/enums";
-import { STAGES } from "@/lib/constants";
+import { DEAL_STATUSES } from "@/lib/deals";
 import { addDaysISO, normalizePhone, todayISO } from "@/lib/format";
 import { contactInputSchema, copAmount, invoiceInputSchema, isoDay } from "@/lib/validation";
 
@@ -9,25 +8,9 @@ import { contactInputSchema, copAmount, invoiceInputSchema, isoDay } from "@/lib
 
 const spanish = z.locales.es().localeError;
 
-const fold = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
-
-/** Accepts the enum value ("NEGOTIATION") or the Spanish label ("Negociación"), like the prototype did. */
-export function parseStage(value: unknown): Stage | null {
-  if (typeof value !== "string") return null;
-  const wanted = fold(value);
-  return STAGES.find((s) => s.value.toLowerCase() === wanted || fold(s.label) === wanted)?.value ?? null;
-}
-
-const STAGE_ERROR = `Etapa inválida. Usa una de: ${STAGES.map((s) => s.value).join(", ")}`;
-
-const stage = z.unknown().transform((v, ctx) => {
-  const parsed = parseStage(v);
-  if (!parsed) {
-    ctx.addIssue({ code: "custom", message: STAGE_ERROR });
-    return z.NEVER;
-  }
-  return parsed;
-});
+/** Stage reference: the stage id or its name in the pipeline ("Negociación"); resolved against the DB by the route. */
+const stage = z.string("stage debe ser texto (id o nombre de la etapa)").trim().min(1).max(80);
+const dealStatus = z.enum(DEAL_STATUSES, `status debe ser uno de: ${DEAL_STATUSES.join(", ")}`);
 
 /** "YYYY-MM-DD" that is also a real calendar day. */
 const day = isoDay.refine((v) => {
@@ -59,21 +42,39 @@ export function parseContactPatch(current: Record<(typeof CONTACT_FIELDS)[number
     .safeParse(merged, { error: spanish });
 }
 
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v === undefined ? undefined : v || null));
+const tagList = z.array(z.string().max(40)).max(30).optional();
+
 const dealCreate = z.object({
   contactId: z.string().min(1, "contactId es obligatorio"),
   title: z.string().trim().min(1, "title es obligatorio").max(160),
   value: copAmount,
-  stage: stage.optional().transform((v) => v ?? ("PROSPECT" as Stage)),
+  pipelineId: z.string().max(60).optional(),
+  stage: stage.optional(),
+  status: dealStatus.optional(),
+  lostReason: optionalText(300),
+  source: optionalText(60),
+  expectedCloseDate: day.nullable().optional(),
+  tags: tagList,
 });
 export const parseDealCreate = (raw: unknown) => dealCreate.safeParse(raw, { error: spanish });
 
+export const DEAL_PATCH_FIELDS = ["pipelineId", "stage", "status", "lostReason", "value", "title", "source", "expectedCloseDate", "tags"] as const;
+
 const dealPatch = z
   .object({
+    pipelineId: z.string().max(60).optional(),
     stage: stage.optional(),
+    status: dealStatus.optional(),
+    lostReason: optionalText(300),
     value: z.number().int().min(0, "El valor no puede ser negativo").max(10_000_000_000).optional(),
     title: z.string().trim().min(1).max(160).optional(),
+    source: optionalText(60),
+    expectedCloseDate: day.nullable().optional(),
+    tags: tagList,
   })
-  .refine((v) => v.stage !== undefined || v.value !== undefined || v.title !== undefined, "Envía stage, value o title");
+  .refine((v) => DEAL_PATCH_FIELDS.some((k) => v[k] !== undefined), `Envía al menos uno de: ${DEAL_PATCH_FIELDS.join(", ")}`)
+  .refine((v) => !v.pipelineId || v.stage, { message: "Para cambiar de pipeline envía también stage", path: ["stage"] });
 export const parseDealPatch = (raw: unknown) => dealPatch.safeParse(raw, { error: spanish });
 
 const messageCreate = z
@@ -111,7 +112,7 @@ const page = z.coerce.number().int().min(1).max(100_000).catch(1);
 const text = (max: number) => z.string().trim().max(max).optional().transform((v) => v || undefined);
 
 const contactQuery = z.object({ q: text(120), tag: text(40), page });
-const dealQuery = z.object({ stage: stage.optional(), contactId: text(60) });
+const dealQuery = z.object({ pipelineId: text(60), stage: text(80), status: dealStatus.optional(), contactId: text(60) });
 const invoiceQuery = z.object({
   status: z.enum(INVOICE_STATUSES, `status debe ser uno de: ${INVOICE_STATUSES.join(", ")}`).optional(),
   contactId: text(60),

@@ -3,9 +3,10 @@ import { computeDashboard } from "@/lib/dashboard";
 import { db } from "@/lib/db";
 
 export async function getDashboard() {
-  const [contactCount, deals, invoices, unread, tasks, activity] = await Promise.all([
+  const [contactCount, deals, pipeline, invoices, unread, tasks, activity] = await Promise.all([
     db.contact.count(),
-    db.deal.findMany({ select: { stage: true, value: true } }),
+    db.deal.findMany({ select: { stageId: true, status: true, value: true, contactId: true } }),
+    db.pipeline.findFirst({ orderBy: [{ isDefault: "desc" }, { position: "asc" }], include: { stages: { orderBy: { position: "asc" }, select: { id: true, name: true } } } }),
     db.invoice.findMany({
       where: { status: { not: "DRAFT" } },
       select: { status: true, paidAt: true, items: { select: { quantity: true, unitPrice: true } } },
@@ -22,7 +23,8 @@ export async function getDashboard() {
   const pendingTasks = await db.task.count({ where: { done: false } });
 
   return {
-    kpis: computeDashboard({ contactCount, deals, invoices, unread: unread._sum.unread ?? 0 }),
+    kpis: computeDashboard({ contactCount, deals, stages: pipeline?.stages ?? [], invoices, unread: unread._sum.unread ?? 0 }),
+    pipelineName: pipeline?.name ?? "Pipeline",
     tasks,
     pendingTasks,
     activity,

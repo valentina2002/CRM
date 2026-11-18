@@ -11,8 +11,10 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { TriggerType } from "@/generated/prisma/enums";
-import { MAX_ACTIONS, WAIT_PATTERN, type AutomationAction } from "@/lib/automation-engine";
-import { ACTION_LABEL, CONTACT_SOURCE_LABEL, STAGES, TRIGGER_LABEL, type AutomationActionType } from "@/lib/constants";
+import { MAX_ACTIONS, SETTABLE_STATUSES, WAIT_PATTERN, type AutomationAction } from "@/lib/automation-engine";
+import { ACTION_LABEL, CONTACT_SOURCE_LABEL, TRIGGER_LABEL, type AutomationActionType } from "@/lib/constants";
+import { DEAL_STATUS_LABEL, DEAL_STATUSES } from "@/lib/deals";
+import { StageOptions, useStageCatalog } from "./stage-catalog";
 
 export type EditableAutomation = { id: string; name: string; trigger: TriggerType; condition: string | null; actions: AutomationAction[] };
 
@@ -22,7 +24,7 @@ const draft = (a?: AutomationAction): DraftAction => ({ key: ++k, type: a?.type 
 
 const VARIABLES = ["{nombre}", "{empresa}", "{factura}", "{valor}", "{vence}"];
 
-const DEFAULT_VALUE: Partial<Record<AutomationActionType, string>> = { move_stage: "ACTIVE_CLIENT", wait: "2d", wait_due: "-3", stop_if: "replied" };
+const DEFAULT_VALUE: Partial<Record<AutomationActionType, string>> = { set_status: "WON", wait: "2d", wait_due: "-3", stop_if: "replied" };
 const DUE_TRIGGERS: TriggerType[] = ["INVOICE_SENT", "INVOICE_OVERDUE"];
 const INVOICE_TRIGGERS: TriggerType[] = ["INVOICE_SENT", "INVOICE_PAID", "INVOICE_OVERDUE"];
 
@@ -35,10 +37,13 @@ export function AutomationBuilder({ trigger, automation }: { trigger: ReactNode;
   const [actions, setActions] = useState<DraftAction[]>(() => (automation?.actions.length ? automation.actions.map(draft) : [draft()]));
   const [error, setError] = useState<string | null>(null);
   const { pending, run } = useAction();
+  const { pipelines } = useStageCatalog();
+  const firstStage = pipelines.find((p) => p.isDefault)?.stages[0]?.id ?? pipelines[0]?.stages[0]?.id ?? "";
 
   const update = (key: number, patch: Partial<DraftAction>) => setActions((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   const usesKeyword = when === "MESSAGE_RECEIVED";
   const usesStage = when === "DEAL_STAGE_CHANGED";
+  const usesStatus = when === "DEAL_STATUS_CHANGED";
   const usesSource = when === "CONTACT_CREATED";
 
   function onSubmit(e: React.FormEvent) {
@@ -49,7 +54,7 @@ export function AutomationBuilder({ trigger, automation }: { trigger: ReactNode;
         saveAutomationAction(automation?.id ?? null, {
           name,
           trigger: when,
-          condition: usesKeyword || usesStage || usesSource ? condition : null,
+          condition: usesKeyword || usesStage || usesStatus || usesSource ? condition : null,
           actions: actions.map(({ type, value }) => ({ type, value })),
         }),
       { success: "Automatización guardada", onError: setError, onSuccess: () => setOpen(false) },
@@ -90,7 +95,7 @@ export function AutomationBuilder({ trigger, automation }: { trigger: ReactNode;
                 onChange={(e) => {
                   const next = e.target.value as TriggerType;
                   setWhen(next);
-                  setCondition(next === "DEAL_STAGE_CHANGED" ? "PROPOSAL_SENT" : "");
+                  setCondition(next === "DEAL_STATUS_CHANGED" ? "WON" : "");
                   // A due-date wait only makes sense with cuenta de cobro triggers.
                   if (!DUE_TRIGGERS.includes(next)) setActions((list) => list.map((a) => (a.type === "wait_due" ? { ...a, type: "wait", value: "2d" } : a)));
                 }}
@@ -110,9 +115,16 @@ export function AutomationBuilder({ trigger, automation }: { trigger: ReactNode;
               <Field label="Etapa a la que pasa" htmlFor="au_c">
                 <NativeSelect id="au_c" value={condition} onChange={(e) => setCondition(e.target.value)}>
                   <option value="">Cualquier etapa</option>
-                  {STAGES.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
+                  <StageOptions />
+                </NativeSelect>
+              </Field>
+            ) : usesStatus ? (
+              <Field label="Estado nuevo" htmlFor="au_c">
+                <NativeSelect id="au_c" value={condition} onChange={(e) => setCondition(e.target.value)}>
+                  <option value="">Cualquier estado</option>
+                  {DEAL_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {DEAL_STATUS_LABEL[s]}
                     </option>
                   ))}
                 </NativeSelect>
@@ -146,7 +158,7 @@ export function AutomationBuilder({ trigger, automation }: { trigger: ReactNode;
                     value={a.type}
                     onChange={(e) => {
                       const type = e.target.value as AutomationActionType;
-                      update(a.key, { type, value: DEFAULT_VALUE[type] ?? "" });
+                      update(a.key, { type, value: type === "move_stage" ? firstStage : (DEFAULT_VALUE[type] ?? "") });
                     }}
                   >
                     {(Object.keys(ACTION_LABEL) as AutomationActionType[])
@@ -220,9 +232,15 @@ function ActionValue({ action, onChange, index, invoiceTrigger }: { action: Draf
     case "move_stage":
       return (
         <NativeSelect aria-label={label} value={action.value} onChange={(e) => onChange(e.target.value)}>
-          {STAGES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
+          <StageOptions />
+        </NativeSelect>
+      );
+    case "set_status":
+      return (
+        <NativeSelect aria-label={label} value={action.value} onChange={(e) => onChange(e.target.value)}>
+          {SETTABLE_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {DEAL_STATUS_LABEL[s]} (las oportunidades abiertas del contacto)
             </option>
           ))}
         </NativeSelect>
@@ -270,11 +288,12 @@ function ActionValue({ action, onChange, index, invoiceTrigger }: { action: Draf
         <NativeSelect aria-label={label} value={action.value} onChange={(e) => onChange(e.target.value)}>
           <option value="replied">El cliente respondió (desde que empezó)</option>
           {invoiceTrigger ? <option value="invoice_paid">La cuenta de cobro ya está pagada</option> : null}
-          {STAGES.map((s) => (
-            <option key={s.value} value={`stage:${s.value}`}>
-              Tiene una oportunidad en {s.label}
+          {DEAL_STATUSES.filter((s) => s !== "OPEN").map((s) => (
+            <option key={s} value={`status:${s}`}>
+              Tiene una oportunidad {DEAL_STATUS_LABEL[s].toLowerCase()}
             </option>
           ))}
+          <StageOptions prefix="stage:" label={(name) => `Tiene una oportunidad en ${name}`} />
         </NativeSelect>
       );
   }

@@ -5,6 +5,7 @@ import { formatPhone, normalizePhone } from "@/lib/format";
 import { isSocialPayload } from "@/lib/meta/messaging-parser";
 import { parseWebhook, type ParsedItem, type Peer } from "@/lib/whatsapp/webhook-parser";
 import { emit, logActivity, type Tx } from "./core";
+import { defaultStage } from "./pipelines";
 import { applySocialPayload } from "./social-inbox";
 import { getWhatsAppAccount, updateSyncState } from "./whatsapp-account";
 
@@ -52,7 +53,8 @@ async function resolveContact(tx: Tx, peer: Peer, opts: { source: string; emitCr
   const name = peer.name?.trim() || formatPhone(phone) || "Contacto de WhatsApp";
   const contact = await tx.contact.create({ data: { name, phone, source: opts.source, tags: ["whatsapp"] } });
   await linkIdentities(tx, contact.id, peer);
-  await tx.deal.create({ data: { contactId: contact.id, title: "Nueva oportunidad (WhatsApp)", stage: "PROSPECT" } });
+  const stage = await defaultStage(tx);
+  await tx.deal.create({ data: { contactId: contact.id, title: "Nueva oportunidad (WhatsApp)", stageId: stage.id, source: opts.source } });
   await tx.conversation.create({ data: { contactId: contact.id, lastChannel: "WHATSAPP" } });
   await logActivity(tx, { type: "contact.created", text: `Nuevo contacto desde WhatsApp: ${contact.name}`, contactId: contact.id });
   if (opts.emitCreated) await emit(tx, "contact.created", { contactId: contact.id, source: opts.source });

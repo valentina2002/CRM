@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { formatCOP, formatPhone } from "@/lib/format";
 import type { ContactInput } from "@/lib/validation";
 import { DomainError, emit, isUniqueViolation, logActivity, type Tx } from "./core";
+import { defaultStage } from "./pipelines";
 
 const FIELD_LABEL: Record<string, string> = {
   name: "nombre",
@@ -37,8 +38,9 @@ export async function createContact(input: ContactInput, source = "manual") {
     return await db.$transaction(async (tx) => {
       const contact = await tx.contact.create({ data: { ...input, source } });
       await syncWhatsAppIdentity(tx, contact.id, contact.phone);
+      const stage = await defaultStage(tx);
       await tx.deal.create({
-        data: { contactId: contact.id, title: contact.service ?? "Nueva oportunidad", stage: "PROSPECT", value: contact.monthlyValue },
+        data: { contactId: contact.id, title: contact.service ?? "Nueva oportunidad", stageId: stage.id, value: contact.monthlyValue, source },
       });
       await tx.conversation.create({ data: { contactId: contact.id } });
       await logActivity(tx, { type: "contact.created", text: `Nuevo contacto: ${contact.name}`, contactId: contact.id });
@@ -128,7 +130,7 @@ export async function mergeContacts(sourceId: string, targetId: string) {
       // The automatic empty "Nueva oportunidad (…)" of a contact created by an incoming message is noise
       // once it joins a contact that already has its own deals.
       if (target._count.deals > 0) {
-        await tx.deal.deleteMany({ where: { contactId: sourceId, stage: "PROSPECT", value: 0, title: { startsWith: "Nueva oportunidad" } } });
+        await tx.deal.deleteMany({ where: { contactId: sourceId, status: "OPEN", stage: { position: 0 }, value: 0, title: { startsWith: "Nueva oportunidad" } } });
       }
       await tx.contactChannel.updateMany({ where: { contactId: sourceId }, data: { contactId: targetId } });
       await tx.deal.updateMany({ where: { contactId: sourceId }, data: { contactId: targetId } });
@@ -205,11 +207,11 @@ export async function removeTag(contactId: string, tag: string) {
   });
 }
 
-/** Contacts with their main deal stage, for the Contactos table. */
+/** Contacts with their main deal stage and status, for the Contactos table. */
 export async function listContacts() {
   return db.contact.findMany({
     orderBy: { createdAt: "desc" },
-    include: { deals: { orderBy: { createdAt: "asc" }, select: { id: true, stage: true }, take: 1 } },
+    include: { deals: { orderBy: { createdAt: "asc" }, select: { id: true, status: true, stage: { select: { name: true } } }, take: 1 } },
   });
 }
 
@@ -260,7 +262,7 @@ export async function getContactSheet(id: string) {
   return db.contact.findUnique({
     where: { id },
     include: {
-      deals: { orderBy: { createdAt: "asc" } },
+      deals: { orderBy: { createdAt: "asc" }, include: { stage: { select: { id: true, name: true, pipelineId: true, pipeline: { select: { name: true } } } } } },
       tasks: { orderBy: [{ done: "asc" }, { createdAt: "desc" }] },
       notes: { orderBy: { createdAt: "desc" } },
       activity: { orderBy: { createdAt: "desc" }, take: 100 },

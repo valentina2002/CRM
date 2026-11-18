@@ -1,16 +1,17 @@
 import "server-only";
-import type { Stage } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
-import { resumeAutomation, runAutomationsForEvent, type EngineEvent, type EnginePorts } from "@/lib/automation-engine";
-import { STAGE_LABEL } from "@/lib/constants";
+import { resumeAutomation, runAutomationsForEvent, type EngineEvent, type EnginePorts, type StageNames } from "@/lib/automation-engine";
+import { DEAL_STATUS_LABEL, statusAfterMove } from "@/lib/deals";
 import { db } from "@/lib/db";
 import { logActivity, type Tx } from "./core";
 import { replyChannel } from "./reply-channel";
 import { queueWebhookDeliveries } from "./webhooks-out";
 
 /** DB implementation of the engine ports. No emit() here: automation actions never create events. */
-function dbPorts(tx: Tx): EnginePorts {
+function dbPorts(tx: Tx, stageNames: StageNames): EnginePorts {
   return {
+    stageNames,
+
     async loadContact(id) {
       const c = await tx.contact.findUnique({ where: { id }, select: { id: true, name: true, company: true, phone: true, channels: { select: { channel: true } } } });
       if (!c) return null;
@@ -40,15 +41,44 @@ function dbPorts(tx: Tx): EnginePorts {
       return true;
     },
 
-    async moveStage(contact, stage: Stage) {
-      const deals = await tx.deal.findMany({ where: { contactId: contact.id, stage: { notIn: ["LOST", stage] } } });
+    // Only deals of the target stage's pipeline move; lost / abandoned ones stay where they are.
+    async moveStage(contact, stageId) {
+      const target = await tx.pipelineStage.findUnique({ where: { id: stageId } });
+      if (!target) throw new Error("La etapa ya no existe");
+      const deals = await tx.deal.findMany({
+        where: { contactId: contact.id, status: { in: ["OPEN", "WON"] }, stageId: { not: stageId }, stage: { pipelineId: target.pipelineId } },
+        include: { stage: { select: { name: true } } },
+      });
+      const now = new Date();
       for (const deal of deals) {
-        await tx.deal.update({ where: { id: deal.id }, data: { stage } });
+        const status = statusAfterMove(deal.status, target);
+        await tx.deal.update({
+          where: { id: deal.id },
+          data: { stageId, stageChangedAt: now, ...(status !== deal.status ? { status, statusChangedAt: now, closedAt: status === "OPEN" ? null : now } : {}) },
+        });
         await logActivity(tx, {
           type: "deal.stage_changed",
-          text: `“${deal.title}” pasó de ${STAGE_LABEL[deal.stage]} a ${STAGE_LABEL[stage]} (automatización)`,
+          text: `“${deal.title}” pasó de ${deal.stage.name} a ${target.name} (automatización)`,
           contactId: contact.id,
-          data: { dealId: deal.id, from: deal.stage, to: stage, automated: true },
+          data: { dealId: deal.id, from: deal.stageId, to: stageId, automated: true },
+        });
+      }
+      return deals.length;
+    },
+
+    async setStatus(contact, status) {
+      const deals = await tx.deal.findMany({ where: { contactId: contact.id, status: "OPEN" } });
+      const now = new Date();
+      for (const deal of deals) {
+        await tx.deal.update({
+          where: { id: deal.id },
+          data: { status, statusChangedAt: now, closedAt: now, lostReason: status === "WON" ? null : "Automatización" },
+        });
+        await logActivity(tx, {
+          type: "deal.status_changed",
+          text: `“${deal.title}” se marcó como ${DEAL_STATUS_LABEL[status]} (automatización)`,
+          contactId: contact.id,
+          data: { dealId: deal.id, from: deal.status, to: status, automated: true },
         });
       }
       return deals.length;
@@ -95,12 +125,23 @@ function dbPorts(tx: Tx): EnginePorts {
         return !invoice || invoice.status === "PAID"; // a deleted draft also ends the reminders
       }
       if (condition.startsWith("stage:")) {
-        const deal = await tx.deal.findFirst({ where: { contactId, stage: condition.slice(6) as Stage }, select: { id: true } });
+        const deal = await tx.deal.findFirst({ where: { contactId, stageId: condition.slice(6), status: { in: ["OPEN", "WON"] } }, select: { id: true } });
+        return Boolean(deal);
+      }
+      if (condition.startsWith("status:")) {
+        const status = condition.slice(7) as "OPEN" | "WON" | "LOST" | "ABANDONED";
+        const deal = await tx.deal.findFirst({ where: { contactId, status }, select: { id: true } });
         return Boolean(deal);
       }
       return false;
     },
   };
+}
+
+/** Stage names for automation run messages ("movida a Negociación"). */
+async function loadStageNames(client: Tx | typeof db): Promise<StageNames> {
+  const stages = await client.pipelineStage.findMany({ select: { id: true, name: true } });
+  return Object.fromEntries(stages.map((s) => [s.id, s.name]));
 }
 
 function toEngineEvent(e: { id: string; type: string; payload: unknown }): EngineEvent | null {
@@ -118,6 +159,7 @@ export async function processPendingEvents(limit = 50) {
   const events = await db.event.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: limit });
   if (events.length === 0) return { processed: 0, runs: [] as { name: string; ok: boolean }[] };
   const automations = await db.automation.findMany({ where: { active: true }, orderBy: { createdAt: "asc" } });
+  const stageNames = await loadStageNames(db);
 
   const runs: { name: string; ok: boolean }[] = [];
   let processed = 0;
@@ -129,7 +171,7 @@ export async function processPendingEvents(limit = 50) {
         async (tx) => {
           const engineEvent = toEngineEvent(event);
           if (engineEvent) {
-            const outcome = await runAutomationsForEvent(engineEvent, automations, dbPorts(tx));
+            const outcome = await runAutomationsForEvent(engineEvent, automations, dbPorts(tx, stageNames));
             for (const r of outcome.ran) {
               await tx.automation.update({ where: { id: r.automationId }, data: { runCount: { increment: 1 } } });
               await logActivity(tx, {
@@ -174,7 +216,7 @@ export async function processDueAutomationJobs(limit = 50, now: Date = new Date(
           const outcome = await resumeAutomation(
             { eventId: job.eventId, contactId: job.contactId, event: job.event as unknown as Pick<EngineEvent, "type" | "payload">, nextIndex: job.nextIndex, startedAt: job.startedAt },
             automation,
-            dbPorts(tx),
+            dbPorts(tx, await loadStageNames(tx)),
           );
           if (!outcome) return "cancelled";
           await logActivity(tx, {

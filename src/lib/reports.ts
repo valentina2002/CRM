@@ -1,4 +1,4 @@
-import type { Stage } from "@/generated/prisma/enums";
+import type { DealStatus } from "@/generated/prisma/enums";
 import { CONTACT_SOURCE_LABEL } from "@/lib/constants";
 import { addDaysISO, todayISO } from "@/lib/format";
 import { bogotaMonth, dayMonth, invoiceTotal } from "@/lib/dashboard";
@@ -11,10 +11,10 @@ export const periodKey = (raw: unknown): PeriodKey => (raw === "30" || raw === "
 
 export type ReportInput = {
   now?: Date;
-  /** Contacts created in the period, with their deals' stages. */
-  contacts: { id: string; source: string | null; service: string | null; createdAt: Date; stages: Stage[] }[];
-  /** All deals (closing rate counts deals decided in the period by updatedAt). */
-  deals: { stage: Stage; updatedAt: Date }[];
+  /** Contacts created in the period, with their deals' statuses. */
+  contacts: { id: string; source: string | null; service: string | null; createdAt: Date; statuses: DealStatus[] }[];
+  /** Closed deals (closing rate counts deals won, lost or abandoned in the period, by closedAt). */
+  deals: { status: DealStatus; closedAt: Date | null }[];
   invoices: { status: "DRAFT" | "SENT" | "PAID" | "OVERDUE"; dueDate: Date; paidAt: Date | null; contact: { id: string; name: string; service: string | null }; items: { quantity: number; unitPrice: number }[] }[];
   /** Messages of the period, oldest first per conversation (for response time). */
   messages: { conversationId: string; direction: "IN" | "OUT"; via: string | null; sentAt: Date }[];
@@ -84,16 +84,16 @@ export function computeReport({ now = new Date(), contacts, deals, invoices, mes
     const label = sourceLabel(c.source);
     const row = bySource.get(label) ?? { label, contacts: 0, clients: 0 };
     row.contacts++;
-    if (c.stages.includes("ACTIVE_CLIENT")) row.clients++;
+    if (c.statuses.includes("WON")) row.clients++;
     bySource.set(label, row);
   }
   const sources = [...bySource.values()].sort((a, b) => b.contacts - a.contacts || a.label.localeCompare(b.label, "es-CO"));
   const newContacts = contacts.length;
-  const newClients = contacts.filter((c) => c.stages.includes("ACTIVE_CLIENT")).length;
+  const newClients = contacts.filter((c) => c.statuses.includes("WON")).length;
 
-  // --- closing rate: deals decided (won or lost) in the period
-  const decided = deals.filter((d) => (d.stage === "ACTIVE_CLIENT" || d.stage === "LOST") && d.updatedAt >= since);
-  const won = decided.filter((d) => d.stage === "ACTIVE_CLIENT").length;
+  // --- closing rate: deals decided (won, lost or abandoned) in the period
+  const decided = deals.filter((d) => d.status !== "OPEN" && d.closedAt && d.closedAt >= since);
+  const won = decided.filter((d) => d.status === "WON").length;
   const closeRate = decided.length ? won / decided.length : null;
 
   // --- collected per month (last 6) and per service / client in the period

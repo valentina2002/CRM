@@ -29,7 +29,7 @@ async function Contacts() {
         service: c.service,
         monthlyValue: c.monthlyValue,
         tags: c.tags,
-        stage: c.deals[0]?.stage ?? null,
+        deal: c.deals[0] ? { stage: c.deals[0].stage.name, status: c.deals[0].status } : null,
       }))}
     />
   );

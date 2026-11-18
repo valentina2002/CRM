@@ -7,7 +7,7 @@ import { config } from "dotenv";
 import bcrypt from "bcryptjs";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
-import type { MessageDirection, MessageStatus, MessageVia, Stage } from "../src/generated/prisma/enums";
+import type { DealStatus, MessageDirection, MessageStatus, MessageVia } from "../src/generated/prisma/enums";
 import { encryptSecret } from "../src/lib/crypto";
 import { addDaysISO, isoToDbDate, normalizePhone, todayISO } from "../src/lib/format";
 import { generateWebhookSecret } from "../src/lib/webhooks/outgoing";
@@ -41,16 +41,42 @@ type SeedContact = {
   service: string;
   tags: string[];
   value: number;
-  deal: { title: string; stage: Stage };
+  /** stage = id of a stage of the "Ventas" pipeline (same fixed ids as the migration); close = days from today */
+  deal: { title: string; stage: string; status: DealStatus; close?: number; slips?: number; lostReason?: string };
 };
 
+/** Same pipeline (and ids) the 20261118010100_pipelines_backfill migration creates. */
+const PIPELINES = [
+  {
+    id: "pl_ventas",
+    name: "Ventas",
+    isDefault: true,
+    stages: [
+      { id: "st_prospect", name: "Prospecto", probability: 10, marksWon: false },
+      { id: "st_proposal", name: "Propuesta enviada", probability: 40, marksWon: false },
+      { id: "st_negotiation", name: "Negociación", probability: 70, marksWon: false },
+      { id: "st_active", name: "Cliente activo", probability: 100, marksWon: true },
+    ],
+  },
+  {
+    id: "pl_renovaciones",
+    name: "Renovaciones",
+    isDefault: false,
+    stages: [
+      { id: "st_renew_due", name: "Por renovar", probability: 50, marksWon: false },
+      { id: "st_renew_offer", name: "Propuesta de renovación", probability: 75, marksWon: false },
+      { id: "st_renewed", name: "Renovado", probability: 100, marksWon: true },
+    ],
+  },
+];
+
 const contacts: SeedContact[] = [
-  { key: "c1", name: "Andrea Morales", company: "Megalámparas Guatemala", phone: "+502 5555 0101", email: "andrea@ejemplo.gt", service: "SEO técnico", tags: ["cliente", "retainer"], value: 2400000, deal: { title: "Plan SEO 3 meses", stage: "ACTIVE_CLIENT" } },
-  { key: "c2", name: "Carlos Restrepo", company: "Clínica Dental Sonrisa", phone: "+57 300 555 0102", email: "carlos@ejemplo.co", service: "SEO local", tags: ["lead"], value: 1200000, deal: { title: "SEO local Google Maps", stage: "PROSPECT" } },
-  { key: "c3", name: "Luisa Gómez", company: "Ferretería El Tornillo", phone: "+57 310 555 0103", email: "luisa@ejemplo.co", service: "SEO local", tags: ["cliente"], value: 900000, deal: { title: "Ficha Google + reseñas", stage: "ACTIVE_CLIENT" } },
-  { key: "c4", name: "Jorge Ramírez", company: "Hotel Montaña Verde", phone: "+57 315 555 0104", email: "jorge@ejemplo.co", service: "Contenidos / blog", tags: ["propuesta"], value: 1800000, deal: { title: "4 artículos mensuales", stage: "PROPOSAL_SENT" } },
-  { key: "c5", name: "Paula Henao", company: "Café Origen", phone: "+57 320 555 0105", email: "paula@ejemplo.co", service: "Auditoría SEO", tags: ["lead"], value: 1500000, deal: { title: "Auditoría técnica", stage: "PROSPECT" } },
-  { key: "c6", name: "Felipe Arango", company: "Arango & Asociados Abogados", phone: "+57 301 555 0106", email: "felipe@ejemplo.co", service: "SEO para IA (GEO)", tags: ["negociación"], value: 2000000, deal: { title: "Visibilidad en IA", stage: "NEGOTIATION" } },
+  { key: "c1", name: "Andrea Morales", company: "Megalámparas Guatemala", phone: "+502 5555 0101", email: "andrea@ejemplo.gt", service: "SEO técnico", tags: ["cliente", "retainer"], value: 2400000, deal: { title: "Plan SEO 3 meses", stage: "st_active", status: "WON" } },
+  { key: "c2", name: "Carlos Restrepo", company: "Clínica Dental Sonrisa", phone: "+57 300 555 0102", email: "carlos@ejemplo.co", service: "SEO local", tags: ["lead"], value: 1200000, deal: { title: "SEO local Google Maps", stage: "st_prospect", status: "OPEN", close: 20 } },
+  { key: "c3", name: "Luisa Gómez", company: "Ferretería El Tornillo", phone: "+57 310 555 0103", email: "luisa@ejemplo.co", service: "SEO local", tags: ["cliente"], value: 900000, deal: { title: "Ficha Google + reseñas", stage: "st_active", status: "WON" } },
+  { key: "c4", name: "Jorge Ramírez", company: "Hotel Montaña Verde", phone: "+57 315 555 0104", email: "jorge@ejemplo.co", service: "Contenidos / blog", tags: ["propuesta"], value: 1800000, deal: { title: "4 artículos mensuales", stage: "st_proposal", status: "OPEN", close: 7, slips: 2 } },
+  { key: "c5", name: "Paula Henao", company: "Café Origen", phone: "+57 320 555 0105", email: "paula@ejemplo.co", service: "Auditoría SEO", tags: ["lead"], value: 1500000, deal: { title: "Auditoría técnica", stage: "st_prospect", status: "OPEN" } },
+  { key: "c6", name: "Felipe Arango", company: "Arango & Asociados Abogados", phone: "+57 301 555 0106", email: "felipe@ejemplo.co", service: "SEO para IA (GEO)", tags: ["negociación"], value: 2000000, deal: { title: "Visibilidad en IA", stage: "st_negotiation", status: "OPEN", close: -3 } },
 ];
 
 type SeedMsg = { from: "them" | "me"; via?: MessageVia; text: string; time: string };
@@ -96,6 +122,9 @@ async function wipe() {
   await db.message.deleteMany();
   await db.conversation.deleteMany();
   await db.deal.deleteMany();
+  await db.savedDealView.deleteMany();
+  await db.pipelineStage.deleteMany();
+  await db.pipeline.deleteMany();
   await db.task.deleteMany();
   await db.note.deleteMany();
   await db.activityLog.deleteMany();
@@ -112,6 +141,12 @@ async function wipe() {
 async function main() {
   await wipe();
 
+  for (const [position, p] of PIPELINES.entries()) {
+    await db.pipeline.create({
+      data: { id: p.id, name: p.name, isDefault: p.isDefault, position, stages: { create: p.stages.map((st, i) => ({ ...st, position: i })) } },
+    });
+  }
+
   const ids: Record<string, string> = {};
   for (const c of contacts) {
     const phone = normalizePhone(c.phone);
@@ -127,7 +162,20 @@ async function main() {
         monthlyValue: c.value,
         source: "manual",
         channels: { create: { channel: "WHATSAPP", externalId: phone.slice(1) } },
-        deals: { create: { title: c.deal.title, stage: c.deal.stage, value: c.value } },
+        deals: {
+          create: {
+            title: c.deal.title,
+            stageId: c.deal.stage,
+            status: c.deal.status,
+            closedAt: c.deal.status === "OPEN" ? null : day(-20),
+            value: c.value,
+            source: "manual",
+            expectedCloseAt: c.deal.close === undefined ? null : day(c.deal.close),
+            closeDateSlips: c.deal.slips ?? 0,
+            closeDateSlipDays: (c.deal.slips ?? 0) * 7,
+            lostReason: c.deal.lostReason ?? null,
+          },
+        },
       },
     });
     ids[c.key] = created.id;
@@ -184,14 +232,14 @@ async function main() {
         { type: "create_task", value: "Llamar a {nombre} ({empresa}) en las próximas 24 h" },
       ] },
       { name: "Pago recibido → cliente activo", trigger: "INVOICE_PAID", active: true, runCount: 1, actions: [
-        { type: "move_stage", value: "ACTIVE_CLIENT" },
+        { type: "move_stage", value: "st_active" },
         { type: "send_whatsapp", value: "¡Gracias {nombre}! Recibimos el pago de la cuenta de cobro {factura} por {valor}." },
       ] },
       { name: "Recordatorio de cuenta vencida", trigger: "INVOICE_OVERDUE", active: true, runCount: 1, actions: [
         { type: "send_whatsapp", value: "Hola {nombre}, te recuerdo que la cuenta de cobro {factura} por {valor} está vencida. ¿Me confirmas la fecha de pago?" },
         { type: "create_task", value: "Hacer seguimiento al pago de {factura}" },
       ] },
-      { name: "Seguimiento a propuesta enviada", trigger: "DEAL_STAGE_CHANGED", condition: "PROPOSAL_SENT", active: false, runCount: 0, actions: [
+      { name: "Seguimiento a propuesta enviada", trigger: "DEAL_STAGE_CHANGED", condition: "st_proposal", active: false, runCount: 0, actions: [
         { type: "create_task", value: "Hacer seguimiento a la propuesta de {nombre} en 3 días" },
       ] },
     ],
@@ -236,11 +284,12 @@ async function main() {
   if (email && password) {
     if (password.length < 10) throw new Error("SEED_ADMIN_PASSWORD debe tener al menos 10 caracteres");
     const passwordHash = await bcrypt.hash(password, 12);
-    await db.user.upsert({
+    const admin = await db.user.upsert({
       where: { email },
       update: { passwordHash },
       create: { email, name: "Valentina", passwordHash, role: "ADMIN" },
     });
+    await db.deal.updateMany({ data: { ownerId: admin.id } });
     console.log(`Usuaria admin lista: ${email}`);
   } else {
     console.warn("SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD no están en .env.local: no se creó la usuaria admin.");

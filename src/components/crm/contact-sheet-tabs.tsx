@@ -1,12 +1,13 @@
 "use client";
 
-import { CheckSquare, History, KanbanSquare, StickyNote, Tag, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { CheckSquare, History, KanbanSquare, Pencil, StickyNote, Tag, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { deleteDealAction } from "@/app/(app)/crm-actions";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { Stage } from "@/generated/prisma/enums";
-import { formatCOP, formatDateTime } from "@/lib/format";
+import type { BoardDeal, OwnerOption, PipelineOption } from "@/components/opportunities/types";
+import { formatCOP, formatDateTime, formatDay } from "@/lib/format";
+import { StatusChip } from "./chip";
 import { ConfirmDialog } from "./confirm-dialog";
 import { DealDialog } from "./deal-dialog";
 import { NotesPanel, type NoteItem } from "./notes-panel";
@@ -16,7 +17,9 @@ import { NewTaskForm, TaskList, type TaskItem } from "./task-list";
 
 export type SheetData = {
   contactId: string;
-  deals: { id: string; title: string; value: number; stage: Stage }[];
+  pipelines: PipelineOption[];
+  owners: OwnerOption[];
+  deals: BoardDeal[];
   activity: { id: string; text: string; type: string; createdAt: Date }[];
   tasks: TaskItem[];
   tags: string[];
@@ -33,6 +36,8 @@ const triggerClass =
 
 /** Icon tabs of the contact sheet: Etapa · Historial · Tareas · Etiquetas · Notas. */
 export function ContactSheetTabs({ data, defaultTab = "etapa" }: { data: SheetData; defaultTab?: string }) {
+  const [editing, setEditing] = useState<BoardDeal | null>(null);
+  const pipelineOf = (stageId: string) => data.pipelines.find((p) => p.stages.some((s) => s.id === stageId));
   const pendingTasks = data.tasks.filter((t) => !t.done).length;
   const tabs: { value: string; label: string; icon: ReactNode; count?: number }[] = [
     { value: "etapa", label: "Etapa", icon: <KanbanSquare />, count: data.deals.length },
@@ -57,20 +62,31 @@ export function ContactSheetTabs({ data, defaultTab = "etapa" }: { data: SheetDa
       <div className="p-[18px]">
         <TabsContent value="etapa">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 text-muted-foreground">Cambia la etapa de cada oportunidad de este cliente.</p>
-            <DealDialog contactId={data.contactId} trigger={<Button size="sm" variant="outline">+ Oportunidad</Button>} />
+            <p className="min-w-0 text-muted-foreground">Cambia la etapa o ábrela para editar estado, responsable y fecha de cierre.</p>
+            <DealDialog contactId={data.contactId} pipelines={data.pipelines} owners={data.owners} trigger={<Button size="sm" variant="outline">+ Oportunidad</Button>} />
           </div>
           {data.deals.length === 0 ? (
             <p className="text-muted-foreground">Este contacto no tiene oportunidades.</p>
           ) : (
             <ul className="grid gap-2.5">
-              {data.deals.map((d) => (
+              {data.deals.map((d) => {
+                const pipeline = pipelineOf(d.stageId);
+                return (
                 <li key={d.id} className="flex flex-wrap items-center gap-3 rounded-[9px] border p-3 [&>*]:min-w-0">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-semibold">{d.title}</div>
-                    <div className="text-[12.5px] text-muted-foreground tabular-nums">{formatCOP(d.value)}</div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-semibold">
+                      {d.title} <StatusChip status={d.status} />
+                    </div>
+                    <div className="text-[12.5px] text-muted-foreground tabular-nums">
+                      {formatCOP(d.value)}
+                      {data.pipelines.length > 1 && pipeline ? ` · ${pipeline.name}` : ""}
+                      {d.expectedCloseAt ? ` · cierre ${formatDay(d.expectedCloseAt)}` : ""}
+                    </div>
                   </div>
-                  <StageSelect dealId={d.id} stage={d.stage} className="w-[180px] max-w-full text-foreground" />
+                  <StageSelect dealId={d.id} stageId={d.stageId} stages={pipeline?.stages ?? []} className="w-[180px] max-w-full text-foreground" />
+                  <Button variant="ghost" size="icon-sm" aria-label={`Editar oportunidad ${d.title}`} title="Editar" onClick={() => setEditing(d)}>
+                    <Pencil />
+                  </Button>
                   <ConfirmDialog
                     trigger={
                       <Button variant="ghost" size="icon-sm" aria-label={`Eliminar oportunidad ${d.title}`} title="Eliminar">
@@ -83,9 +99,11 @@ export function ContactSheetTabs({ data, defaultTab = "etapa" }: { data: SheetDa
                     action={() => deleteDealAction(d.id)}
                   />
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
+          <DealDialog pipelines={data.pipelines} owners={data.owners} deal={editing ?? undefined} open={editing !== null} onOpenChange={(o) => !o && setEditing(null)} />
         </TabsContent>
 
         <TabsContent value="historial">

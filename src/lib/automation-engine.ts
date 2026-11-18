@@ -8,15 +8,30 @@
 // Phase 7: an automation can pause ("wait" N minutes/hours/days, or "wait_due" relative to the cuenta de
 // cobro's due date) and stop early ("stop_if" the customer replied / the cuenta is paid / a deal is in a
 // stage). A pause is handed to ports.schedule() and resumed later with resumeAutomation().
+//
+// Oportunidades A: stages are editable per pipeline, so stage values are stage ids (checked against the DB by the
+// automations service) and labels come from a `names` map. New: trigger DEAL_STATUS_CHANGED (condition = status),
+// action set_status and stop_if "status:<STATUS>".
 
 import { z } from "zod";
-import type { Stage, TriggerType } from "@/generated/prisma/enums";
-import { CONTACT_SOURCE_LABEL, STAGE_LABEL, STAGES } from "@/lib/constants";
+import type { DealStatus, TriggerType } from "@/generated/prisma/enums";
+import { CONTACT_SOURCE_LABEL } from "@/lib/constants";
+import { DEAL_STATUS_LABEL, DEAL_STATUSES } from "@/lib/deals";
 import { fillTemplate, firstName, formatCOP, formatDateTime, formatDay } from "@/lib/format";
 
 // ---------- schemas ----------
 
-const stageValues = STAGES.map((s) => s.value) as [Stage, ...Stage[]];
+/** Stage id -> readable name ("Ventas · Negociación"). */
+export type StageNames = Record<string, string>;
+
+const stageId = z.string().trim().min(1, "Elige la etapa").max(60);
+const isStatus = (v: string): v is DealStatus => (DEAL_STATUSES as readonly string[]).includes(v);
+/** Statuses an automation can set (reopening is left to people). */
+export const SETTABLE_STATUSES = ["WON", "LOST", "ABANDONED"] as const;
+
+export function stageName(id: string, names?: StageNames): string {
+  return names?.[id] ?? "una etapa eliminada";
+}
 
 /** "30m", "4h", "2d": 1 minute up to 90 days. */
 export const WAIT_PATTERN = /^(\d{1,4})([mhd])$/;
@@ -35,7 +50,12 @@ export const STOP_LABEL: Record<string, string> = {
   replied: "el cliente respondió",
   invoice_paid: "la cuenta de cobro ya está pagada",
 };
-const stopValue = z.string().refine((v) => (STOP_CONDITIONS as readonly string[]).includes(v) || (v.startsWith("stage:") && stageValues.includes(v.slice(6) as Stage)), "Elige cuándo detener");
+const stopValue = z
+  .string()
+  .refine(
+    (v) => (STOP_CONDITIONS as readonly string[]).includes(v) || (v.startsWith("stage:") && v.length > 6 && v.length <= 66) || (v.startsWith("status:") && isStatus(v.slice(7))),
+    "Elige cuándo detener",
+  );
 
 const CONTINUE_LABEL: Record<string, string> = {
   replied: "el cliente no ha respondido",
@@ -43,18 +63,27 @@ const CONTINUE_LABEL: Record<string, string> = {
 };
 
 /** Why the run goes on after a stop_if that did not stop it. */
-export function continueLabel(value: string): string {
-  return value.startsWith("stage:") ? `no tiene oportunidades en ${STAGE_LABEL[value.slice(6) as Stage] ?? value.slice(6)}` : (CONTINUE_LABEL[value] ?? value);
+export function continueLabel(value: string, names?: StageNames): string {
+  if (value.startsWith("stage:")) return `no tiene oportunidades en ${stageName(value.slice(6), names)}`;
+  if (value.startsWith("status:")) return `no tiene oportunidades ${statusWord(value.slice(7))}s`;
+  return CONTINUE_LABEL[value] ?? value;
 }
 
-export function stopLabel(value: string): string {
-  return value.startsWith("stage:") ? `tiene una oportunidad en ${STAGE_LABEL[value.slice(6) as Stage] ?? value.slice(6)}` : (STOP_LABEL[value] ?? value);
+export function stopLabel(value: string, names?: StageNames): string {
+  if (value.startsWith("stage:")) return `tiene una oportunidad en ${stageName(value.slice(6), names)}`;
+  if (value.startsWith("status:")) return `tiene una oportunidad ${statusWord(value.slice(7))}`;
+  return STOP_LABEL[value] ?? value;
+}
+
+function statusWord(status: string): string {
+  return isStatus(status) ? DEAL_STATUS_LABEL[status].toLocaleLowerCase("es-CO") : status;
 }
 
 export const automationActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("send_whatsapp"), value: z.string().trim().min(1, "Escribe el mensaje de WhatsApp").max(1000) }),
   z.object({ type: z.literal("add_tag"), value: z.string().trim().min(1, "Escribe la etiqueta").max(40) }),
-  z.object({ type: z.literal("move_stage"), value: z.enum(stageValues, "Elige la etapa") }),
+  z.object({ type: z.literal("move_stage"), value: stageId }),
+  z.object({ type: z.literal("set_status"), value: z.enum(SETTABLE_STATUSES, "Elige el estado") }),
   z.object({ type: z.literal("create_task"), value: z.string().trim().min(1, "Escribe la tarea").max(300) }),
   z.object({ type: z.literal("wait"), value: z.string().refine((v) => waitMs(v) !== null, "La espera debe ser entre 1 minuto y 90 días") }),
   // Days relative to the cuenta de cobro's due date: "-3" = 3 days before, "0" = that day, "5" = 5 days after (9:00 Bogotá).
@@ -71,7 +100,7 @@ const DUE_TRIGGERS: TriggerType[] = ["INVOICE_SENT", "INVOICE_OVERDUE"];
 export const automationInputSchema = z
   .object({
     name: z.string().trim().min(1, "Ponle un nombre").max(120),
-    trigger: z.enum(["CONTACT_CREATED", "MESSAGE_RECEIVED", "DEAL_STAGE_CHANGED", "INVOICE_SENT", "INVOICE_PAID", "INVOICE_OVERDUE"]),
+    trigger: z.enum(["CONTACT_CREATED", "MESSAGE_RECEIVED", "DEAL_STAGE_CHANGED", "DEAL_STATUS_CHANGED", "INVOICE_SENT", "INVOICE_PAID", "INVOICE_OVERDUE"]),
     condition: z
       .string()
       .trim()
@@ -82,13 +111,16 @@ export const automationInputSchema = z
     actions: z.array(automationActionSchema).min(1, "Agrega al menos una acción").max(MAX_ACTIONS, `Máximo ${MAX_ACTIONS} acciones`),
   })
   .superRefine((v, ctx) => {
-    if (v.trigger === "DEAL_STAGE_CHANGED" && v.condition && !stageValues.includes(v.condition as Stage)) {
+    if (v.trigger === "DEAL_STAGE_CHANGED" && v.condition && v.condition.length > 60) {
       ctx.addIssue({ code: "custom", path: ["condition"], message: "Elige una etapa válida" });
+    }
+    if (v.trigger === "DEAL_STATUS_CHANGED" && v.condition && !isStatus(v.condition)) {
+      ctx.addIssue({ code: "custom", path: ["condition"], message: "Elige un estado válido" });
     }
     if (v.trigger === "CONTACT_CREATED" && v.condition && !(v.condition in CONTACT_SOURCE_LABEL)) {
       ctx.addIssue({ code: "custom", path: ["condition"], message: "Elige un origen válido" });
     }
-    if (!["MESSAGE_RECEIVED", "DEAL_STAGE_CHANGED", "CONTACT_CREATED"].includes(v.trigger) && v.condition) {
+    if (!["MESSAGE_RECEIVED", "DEAL_STAGE_CHANGED", "DEAL_STATUS_CHANGED", "CONTACT_CREATED"].includes(v.trigger) && v.condition) {
       ctx.addIssue({ code: "custom", path: ["condition"], message: "Este disparador no usa condición" });
     }
     v.actions.forEach((a, i) => {
@@ -101,7 +133,7 @@ export const automationInputSchema = z
     });
     const last = v.actions.at(-1);
     if (last && (last.type === "wait" || last.type === "wait_due" || last.type === "stop_if")) {
-      ctx.addIssue({ code: "custom", path: ["actions"], message: "La última acción debe hacer algo (enviar, etiquetar, mover o crear tarea), no esperar ni detener" });
+      ctx.addIssue({ code: "custom", path: ["actions"], message: "La última acción debe hacer algo (enviar, etiquetar, mover, cambiar estado o crear tarea), no esperar ni detener" });
     }
   });
 export type AutomationInput = z.output<typeof automationInputSchema>;
@@ -122,7 +154,8 @@ type InvoicePayload = { contactId: string; invoiceId: string; number: string; to
 export type EngineEvent =
   | { id: string; type: "contact.created"; payload: { contactId: string; source?: string } }
   | { id: string; type: "message.received"; payload: { contactId: string; text: string } }
-  | { id: string; type: "deal.stage_changed"; payload: { contactId: string; dealId: string; from: Stage; to: Stage } }
+  | { id: string; type: "deal.stage_changed"; payload: { contactId: string; dealId: string; from: string; to: string } }
+  | { id: string; type: "deal.status_changed"; payload: { contactId: string; dealId: string; from: DealStatus; to: DealStatus } }
   | { id: string; type: "invoice.sent"; payload: InvoicePayload }
   | { id: string; type: "invoice.paid"; payload: InvoicePayload }
   | { id: string; type: "invoice.overdue"; payload: InvoicePayload }
@@ -132,6 +165,7 @@ export const EVENT_TRIGGER: Partial<Record<EngineEvent["type"], TriggerType>> = 
   "contact.created": "CONTACT_CREATED",
   "message.received": "MESSAGE_RECEIVED",
   "deal.stage_changed": "DEAL_STAGE_CHANGED",
+  "deal.status_changed": "DEAL_STATUS_CHANGED",
   "invoice.sent": "INVOICE_SENT",
   "invoice.paid": "INVOICE_PAID",
   "invoice.overdue": "INVOICE_OVERDUE",
@@ -141,13 +175,14 @@ export type AutomationDef = { id: string; name: string; trigger: TriggerType; co
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("es-CO");
 
-/** Does this automation react to this event? (keyword: contains, ignoring case and accents; stage: exact; source: exact). */
+/** Does this automation react to this event? (keyword: contains, ignoring case and accents; stage / status / source: exact). */
 export function matches(automation: AutomationDef, event: EngineEvent): boolean {
   if (!automation.active || EVENT_TRIGGER[event.type] !== automation.trigger) return false;
   const condition = automation.condition?.trim();
   if (!condition) return true;
   if (event.type === "message.received") return fold(event.payload.text).includes(fold(condition));
   if (event.type === "deal.stage_changed") return event.payload.to === condition;
+  if (event.type === "deal.status_changed") return event.payload.to === condition;
   if (event.type === "contact.created") return event.payload.source === condition;
   return true;
 }
@@ -171,7 +206,12 @@ export type EnginePorts = {
   loadContact(contactId: string): Promise<EngineContact | null>;
   sendWhatsApp(contact: EngineContact, text: string): Promise<void>;
   addTag(contact: EngineContact, tag: string): Promise<boolean>;
-  moveStage(contact: EngineContact, stage: Stage): Promise<number>;
+  /** Moves the contact's open/won deals of the stage's pipeline; returns how many moved. */
+  moveStage(contact: EngineContact, stageId: string): Promise<number>;
+  /** Sets the status of the contact's open deals; returns how many changed. */
+  setStatus(contact: EngineContact, status: (typeof SETTABLE_STATUSES)[number]): Promise<number>;
+  /** Readable stage names for messages (optional). */
+  stageNames?: StageNames;
   createTask(contact: EngineContact, text: string): Promise<void>;
   recordRun(run: { automationId: string; eventId: string; ok: boolean; detail: RunDetail }): Promise<void>;
   /** Phase 7 (optional so older fakes keep working): pauses and conditions. */
@@ -232,7 +272,11 @@ async function runAction(
       }
       case "move_stage": {
         const moved = await ports.moveStage(contact, action.value);
-        return done(true, `${moved} oportunidad(es) movida(s)`);
+        return done(true, `${moved} oportunidad(es) movida(s) a ${stageName(action.value, ports.stageNames)}`);
+      }
+      case "set_status": {
+        const changed = await ports.setStatus(contact, action.value);
+        return done(true, `${changed} oportunidad(es) marcada(s) como ${DEAL_STATUS_LABEL[action.value]}`);
       }
       case "create_task": {
         const text = fillTemplate(action.value, vars);
@@ -252,7 +296,10 @@ async function runAction(
       }
       case "stop_if": {
         const stop = (await ports.shouldStop?.(action.value, { contactId: contact.id, event, startedAt })) ?? false;
-        return stop ? done(true, `⏹ Se detuvo: ${stopLabel(action.value)}`, { kind: "stop", reason: stopLabel(action.value) }) : done(true, `Continúa: ${continueLabel(action.value)}`);
+        const names = ports.stageNames;
+        return stop
+          ? done(true, `⏹ Se detuvo: ${stopLabel(action.value, names)}`, { kind: "stop", reason: stopLabel(action.value, names) })
+          : done(true, `Continúa: ${continueLabel(action.value, names)}`);
       }
     }
   } catch (error) {
@@ -348,10 +395,12 @@ export async function resumeAutomation(
 }
 
 /** Readable summary of one action for cards and history. */
-export function describeAction(a: AutomationAction): string {
+export function describeAction(a: AutomationAction, names?: StageNames): string {
   switch (a.type) {
     case "move_stage":
-      return STAGE_LABEL[a.value];
+      return stageName(a.value, names);
+    case "set_status":
+      return DEAL_STATUS_LABEL[a.value];
     case "wait": {
       const m = WAIT_PATTERN.exec(a.value);
       if (!m) return a.value;
@@ -365,7 +414,7 @@ export function describeAction(a: AutomationAction): string {
       return `${Math.abs(n)} ${Math.abs(n) === 1 ? "día" : "días"} ${n < 0 ? "antes" : "después"} de la fecha límite`;
     }
     case "stop_if":
-      return stopLabel(a.value);
+      return stopLabel(a.value, names);
     default:
       return a.value;
   }

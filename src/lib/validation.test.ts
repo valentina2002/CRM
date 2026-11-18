@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeDashboard, invoiceTotal } from "./dashboard";
-import { contactInputSchema, dealInputSchema, invoiceInputSchema, normalizeTags, taskInputSchema } from "./validation";
+import { contactInputSchema, dealInputSchema,
+  pipelineInputSchema, invoiceInputSchema, normalizeTags, taskInputSchema } from "./validation";
 
 describe("normalizeTags", () => {
   it("splits, trims and dedupes case-insensitively", () => {
@@ -52,9 +53,21 @@ describe("contactInputSchema", () => {
 });
 
 describe("deal and task schemas", () => {
-  it("validates stage values", () => {
-    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: "900000", stage: "NEGOTIATION" }).success).toBe(true);
-    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: 0, stage: "Negociación" }).success).toBe(false);
+  it("needs a stage and a reason for lost / abandoned deals", () => {
+    const ok = dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: "900.000", stageId: "st_negotiation", tags: "seo, SEO, local", expectedCloseAt: "2026-12-01" });
+    expect(ok.success && ok.data).toMatchObject({ value: 900000, status: "OPEN", tags: ["seo", "local"], expectedCloseAt: "2026-12-01", ownerId: null, lostReason: null });
+    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: 0, stageId: "" }).success).toBe(false);
+    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: 0, stageId: "s", status: "LOST" }).success).toBe(false);
+    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: 0, stageId: "s", status: "LOST", lostReason: "Presupuesto" }).success).toBe(true);
+    expect(dealInputSchema.safeParse({ contactId: "c1", title: "Plan", value: 0, stageId: "s", status: "GANADA" }).success).toBe(false);
+  });
+  it("validates pipelines: at least one stage, no repeated names, probability 0–100", () => {
+    const stage = (name: string, probability = 10) => ({ name, probability, marksWon: false });
+    expect(pipelineInputSchema.safeParse({ name: "Ventas", stages: [stage("Nuevo"), stage("Ganado", 100)] }).success).toBe(true);
+    expect(pipelineInputSchema.safeParse({ name: "Ventas", stages: [] }).success).toBe(false);
+    expect(pipelineInputSchema.safeParse({ name: "Ventas", stages: [stage("Nuevo"), stage("nuevo")] }).success).toBe(false);
+    expect(pipelineInputSchema.safeParse({ name: "Ventas", stages: [stage("Nuevo", 120)] }).success).toBe(false);
+    expect(pipelineInputSchema.safeParse({ name: " ", stages: [stage("Nuevo")] }).success).toBe(false);
   });
   it("accepts optional due date", () => {
     expect(taskInputSchema.parse({ text: "Llamar", dueAt: "" })).toEqual({ text: "Llamar", contactId: null, dueAt: null });
@@ -75,13 +88,22 @@ describe("dashboard", () => {
       now,
       contactCount: 6,
       unread: 3,
+      stages: [
+        { id: "p", name: "Prospecto" },
+        { id: "s", name: "Propuesta enviada" },
+        { id: "n", name: "Negociación" },
+        { id: "a", name: "Cliente activo" },
+      ],
       deals: [
-        { stage: "ACTIVE_CLIENT", value: 2400000 },
-        { stage: "PROSPECT", value: 1200000 },
-        { stage: "ACTIVE_CLIENT", value: 900000 },
-        { stage: "PROPOSAL_SENT", value: 1800000 },
-        { stage: "PROSPECT", value: 1500000 },
-        { stage: "NEGOTIATION", value: 2000000 },
+        { stageId: "a", status: "WON", value: 2400000, contactId: "c1" },
+        { stageId: "p", status: "OPEN", value: 1200000, contactId: "c2" },
+        { stageId: "a", status: "WON", value: 900000, contactId: "c3" },
+        { stageId: "a", status: "WON", value: 100, contactId: "c3" }, // same client twice: counted once
+        { stageId: "s", status: "OPEN", value: 1800000, contactId: "c4" },
+        { stageId: "p", status: "OPEN", value: 1500000, contactId: "c5" },
+        { stageId: "n", status: "OPEN", value: 2000000, contactId: "c6" },
+        { stageId: "n", status: "LOST", value: 700000, contactId: "c7" },
+        { stageId: "other-pipeline", status: "OPEN", value: 50, contactId: "c8" },
       ],
       invoices: [
         { status: "PAID", paidAt: new Date("2026-11-02T00:00:00Z"), items: items(2400000) },
@@ -92,13 +114,15 @@ describe("dashboard", () => {
       ],
     });
     expect(d.activeClients).toBe(2);
-    expect(d.pipelineOpen).toBe(6500000);
-    expect(d.pipelineOpenCount).toBe(4);
+    expect(d.pipelineOpen).toBe(6500050);
+    expect(d.pipelineOpenCount).toBe(5);
     expect(d.collectedThisMonth).toBe(2400000);
     expect(d.receivable).toBe(3300000);
     expect(d.overdueCount).toBe(1);
-    expect(d.byStage.find((b) => b.stage === "ACTIVE_CLIENT")).toMatchObject({ count: 2, value: 3300000 });
-    expect(d.maxStageValue).toBe(3300000);
+    expect(d.byStage.find((b) => b.key === "a")).toMatchObject({ label: "Cliente activo", count: 3, value: 3300100 });
+    expect(d.byStage.find((b) => b.key === "n")).toMatchObject({ count: 1, value: 2000000 });
+    expect(d.byStage.at(-1)).toMatchObject({ key: "lost", count: 1, value: 700000, muted: true });
+    expect(d.maxStageValue).toBe(3300100);
   });
 
   it("uses the Bogotá month for now and the calendar day for paidAt", () => {
@@ -108,6 +132,7 @@ describe("dashboard", () => {
       contactCount: 0,
       unread: 0,
       deals: [],
+      stages: [],
       invoices: [{ status: "PAID", paidAt: new Date("2026-10-31T00:00:00Z"), items: items(7) }],
     });
     expect(late.collectedThisMonth).toBe(7);
@@ -116,6 +141,7 @@ describe("dashboard", () => {
       contactCount: 0,
       unread: 0,
       deals: [],
+      stages: [],
       invoices: [{ status: "PAID", paidAt: new Date("2026-10-31T00:00:00Z"), items: items(5) }],
     });
     expect(d.collectedThisMonth).toBe(0);

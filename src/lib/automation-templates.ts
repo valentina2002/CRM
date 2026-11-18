@@ -56,11 +56,11 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
     startPaused: true,
     automation: {
       name: "Pedir reseña en Google",
-      trigger: "DEAL_STAGE_CHANGED",
-      condition: "ACTIVE_CLIENT",
+      trigger: "DEAL_STATUS_CHANGED",
+      condition: "WON",
       actions: [
         { type: "wait", value: "30d" },
-        { type: "stop_if", value: "stage:LOST" },
+        { type: "stop_if", value: "status:LOST" },
         {
           type: "send_whatsapp",
           value: "Hola {nombre}, ¡gracias por confiar en mí este mes! Si estás contento con el trabajo, ¿me ayudarías con una reseña en Google? Toma un minuto: https://g.page/r/TU-ENLACE/review",

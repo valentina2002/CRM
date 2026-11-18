@@ -16,6 +16,11 @@
 // Phase 5: ApiKey.rateWindowStart / rateCount (per-key rate limit kept in the DB, serverless has no shared memory);
 //          WebhookDelivery is one row per (endpoint, event) that tracks its retries: eventType, error, lastAttemptAt,
 //          unique (endpointId, eventId) so an event is never queued twice; WebhookEndpoint.secret is stored encrypted.
+// Oportunidades A: the fixed Stage enum becomes editable pipelines (Pipeline + PipelineStage, each client adapts its stages);
+//          Deal gets a status separate from its stage (OPEN/WON/LOST/ABANDONED), owner, source, tags, expected close date
+//          (and how often / how far it slipped, for the forecast risk), lost reason and stage/status change dates.
+//          SavedDealView (saved lists of filters per user and pipeline), User.preferences (card layout),
+//          TriggerType.DEAL_STATUS_CHANGED. Deals reach their pipeline through their stage (no duplicated pipelineId).
 
 generator client {
   provider = "prisma-client"
@@ -36,7 +41,10 @@ model User {
   name         String?
   passwordHash String?
   role         Role     @default(ADMIN)
+  preferences  Json? // { dealCard: { layout, fields, quickActions } }
   createdAt    DateTime @default(now())
+  ownedDeals   Deal[]
+  dealViews    SavedDealView[]
 }
 
 enum Channel {
@@ -93,24 +101,81 @@ model Note {
   @@index([contactId, createdAt])
 }
 
-enum Stage {
-  PROSPECT
-  PROPOSAL_SENT
-  NEGOTIATION
-  ACTIVE_CLIENT
+/// A sales pipeline with its own stages; every workspace/client adapts them to its business.
+model Pipeline {
+  id        String          @id @default(cuid())
+  name      String
+  position  Int             @default(0)
+  isDefault Boolean         @default(false) // new contacts (manual, WhatsApp, forms…) get their deal in its first stage
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  stages    PipelineStage[]
+  views     SavedDealView[]
+}
+
+model PipelineStage {
+  id          String   @id @default(cuid())
+  pipelineId  String
+  pipeline    Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  name        String
+  position    Int      @default(0)
+  probability Int      @default(0) // 0–100, expected revenue = value × probability
+  marksWon    Boolean  @default(false) // moving a deal here marks it as won
+  deals       Deal[]
+  createdAt   DateTime @default(now())
+
+  @@index([pipelineId, position])
+}
+
+enum DealStatus {
+  OPEN
+  WON
   LOST
+  ABANDONED
 }
 
 model Deal {
-  id        String   @id @default(cuid())
-  contactId String
-  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  title     String
-  stage     Stage    @default(PROSPECT)
-  value     Int      @default(0)
-  position  Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                String        @id @default(cuid())
+  contactId         String
+  contact           Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  title             String
+  stageId           String
+  stage             PipelineStage @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  status            DealStatus    @default(OPEN)
+  value             Int           @default(0)
+  position          Int           @default(0)
+  ownerId           String?
+  owner             User?         @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  source            String? // contact origin key (whatsapp, form…) or free text
+  tags              String[]
+  expectedCloseAt   DateTime?     @db.Date
+  closeDateSlips    Int           @default(0) // times the expected close date was moved later
+  closeDateSlipDays Int           @default(0) // total days it was moved later
+  lostReason        String?
+  stageChangedAt    DateTime      @default(now())
+  statusChangedAt   DateTime      @default(now())
+  closedAt          DateTime? // when it became WON / LOST / ABANDONED
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([stageId, status])
+  @@index([contactId])
+  @@index([status, closedAt])
+}
+
+/// A saved list (tab) of filters on the Oportunidades screen, per user and pipeline.
+model SavedDealView {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pipelineId String
+  pipeline   Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  name       String
+  filters    Json // DealFilters (src/lib/deals.ts)
+  position   Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  @@index([userId, pipelineId])
 }
 
 /// One unified thread per contact; messages from every channel live here.
@@ -214,14 +279,15 @@ enum TriggerType {
   INVOICE_PAID
   INVOICE_OVERDUE
   INVOICE_SENT
+  DEAL_STATUS_CHANGED
 }
 
 model Automation {
   id        String          @id @default(cuid())
   name      String
   trigger   TriggerType
-  condition String? // keyword or stage
-  actions   Json // [{ type: 'send_whatsapp'|'add_tag'|'move_stage'|'create_task', value: string }]
+  condition String? // keyword, stage id, deal status or contact source
+  actions   Json // [{ type: 'send_whatsapp'|'add_tag'|'move_stage'|'set_status'|'create_task'|…, value: string }]
   active    Boolean         @default(true)
   runCount  Int             @default(0)
   createdAt DateTime        @default(now())

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { parseSocialWebhook, type SocialChannel, type SocialItem } from "@/lib/meta/messaging-parser";
 import { getSocialProfile } from "@/lib/meta/page-graph";
 import { emit, logActivity, type Tx } from "./core";
+import { defaultStage } from "./pipelines";
 import { getSocialCredentials } from "./social-account";
 
 type Profile = { name: string | null; handle: string | null };
@@ -29,7 +30,8 @@ async function resolveContact(tx: Tx, channel: SocialChannel, peerId: string, pr
     data: { name: profile?.name || `Contacto de ${label}`, source: SOURCE[channel], tags: [SOURCE[channel]] },
   });
   await tx.contactChannel.create({ data: { contactId: contact.id, channel, externalId: peerId, handle: profile?.handle ?? null } });
-  await tx.deal.create({ data: { contactId: contact.id, title: `Nueva oportunidad (${label})`, stage: "PROSPECT" } });
+  const stage = await defaultStage(tx);
+  await tx.deal.create({ data: { contactId: contact.id, title: `Nueva oportunidad (${label})`, stageId: stage.id, source: SOURCE[channel] } });
   await tx.conversation.create({ data: { contactId: contact.id, lastChannel: channel } });
   await logActivity(tx, { type: "contact.created", text: `Nuevo contacto desde ${label}: ${contact.name}`, contactId: contact.id });
   if (emitCreated) await emit(tx, "contact.created", { contactId: contact.id, source: SOURCE[channel] });

@@ -75,3 +75,22 @@ Fuera de esta fase (están en "Fuera del MVP" y los decide Valentina): calendari
 un webhook de Meta o un formulario) o el cron `/api/cron/process-events`. Para que un recordatorio salga a la hora aunque nadie
 use el CRM, ese cron debe correr seguido (cada 5–15 min). Si el plan de Vercel no lo permite, un servicio externo de cron puede
 llamar esa URL con `Authorization: Bearer $CRON_SECRET` (verificar condiciones del servicio elegido).
+
+## Oportunidades A · Pipelines personalizables (18 nov 2026) ✅
+Inspirado en "Clientes potenciales" de GoHighLevel. Pipelines y etapas editables por cliente (probabilidad y etapa que marca ganada),
+estado de la oportunidad (abierta/ganada/perdida/abandonada con razón), responsable, fuente, cierre previsto (con conteo de
+aplazamientos), etiquetas; tablero o lista, búsqueda, filtros avanzados, orden, listas guardadas y tarjeta personalizable por usuaria.
+Automatizaciones con etapas por id, disparador "cambia de estado", acción "cambiar estado" y "detener si tiene una oportunidad
+ganada/perdida…". API `/deals` con `pipelineId`, `stage` (id o nombre), `status` y los campos nuevos; webhook `deal.status_changed`.
+Migración en dos pasos que pasa los datos actuales al pipeline "Ventas" (Perdido → estado).
+
+## Oportunidades B · Pronóstico y acciones en lote — siguiente
+Pestaña **Pronóstico** por pipeline: ingresos máximos potenciales (abiertas), esperados (valor × probabilidad de la etapa), ganados,
+oportunidades abiertas; **en riesgo** (alto: cierre pospuesto 2+ veces o 14+ días; medio: 1+ vez o 7+ días; bajo: 1+ vez), **corrige tus
+datos** (sin fecha de cierre, valor $0, cierre vencido), gráfica y tabla agrupadas por estado/etapa/responsable/fuente y cronograma por
+mes de cierre previsto. Pestaña **Acciones en lote**: seleccionar varias en la lista y mover de etapa, cambiar estado o responsable,
+agregar etiqueta, eliminar o exportar CSV, con historial. **Importar** oportunidades desde CSV.
+
+> Haz la parte B de Oportunidades (pronóstico, acciones en lote e importar CSV) siguiendo docs/01 §3. Antes muéstrame tu plan.
+
+Pendiente de decidir con Valentina: campos personalizados ("Gestionar campos" de GoHighLevel).
